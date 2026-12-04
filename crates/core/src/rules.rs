@@ -516,6 +516,22 @@ pub fn refresh_fit(profile: Profile, p: &Prospect, a: &mut Analysis) -> bool {
     true
 }
 pub fn next_action(p: &Prospect, fit: i64, evidence: bool, today: NaiveDate) -> Action {
+    next_action_with(p, fit, evidence, today, 50, false)
+}
+/// `threshold`: minimum fit to contact; `chosen_giro`: the user picked this giro, so "Otro" is fine.
+pub fn next_action_with(
+    p: &Prospect,
+    fit: i64,
+    evidence: bool,
+    today: NaiveDate,
+    threshold: i64,
+    chosen_giro: bool,
+) -> Action {
+    let score_label = if chosen_giro || threshold != 50 {
+        "Encaje"
+    } else {
+        "Fit"
+    };
     let email = !p.email().is_empty();
     let tel = !p.phone().is_empty();
     let alternatives = if tel {
@@ -597,7 +613,7 @@ pub fn next_action(p: &Prospect, fit: i64, evidence: bool, today: NaiveDate) -> 
             None,
         );
     }
-    if p.giro == "Otro" {
+    if p.giro == "Otro" && !chosen_giro {
         return make(
             "manual_review",
             "SCIAN poco claro: confirma que el giro encaja.".into(),
@@ -633,7 +649,7 @@ pub fn next_action(p: &Prospect, fit: i64, evidence: bool, today: NaiveDate) -> 
         );
     }
     if !email && !tel {
-        return if fit >= 50 {
+        return if fit >= threshold {
             make(
                 "manual_review",
                 "Fit alto pero sin canal de contacto claro: búscalo en su sitio o redes.".into(),
@@ -649,10 +665,12 @@ pub fn next_action(p: &Prospect, fit: i64, evidence: bool, today: NaiveDate) -> 
             )
         };
     }
-    if fit < 50 {
+    if fit < threshold {
         return make(
             "skip",
-            format!("Fit {fit} por debajo de 50: no conviene gastar el contacto de hoy."),
+            format!(
+                "{score_label} {fit} por debajo de {threshold}: no conviene gastar el contacto de hoy."
+            ),
             "media",
             None,
         );
@@ -687,6 +705,264 @@ pub fn analyze(
     today: NaiveDate,
     profile: Profile,
 ) -> Analysis {
+    analyze_with(
+        p,
+        signals,
+        group,
+        contacted,
+        today,
+        profile,
+        &Offer::default(),
+    )
+}
+/// The end user's targeting rules from Ajustes → Mi oferta.
+#[derive(Clone, Debug, Default)]
+pub struct Offer {
+    pub text: String,
+    pub giros: Vec<String>,
+    pub municipios: Vec<String>,
+    pub sizes: Vec<String>,
+    pub signals: String,
+    pub threshold: i64,
+}
+impl Offer {
+    pub fn from_settings(s: &crate::Settings) -> Self {
+        Self {
+            text: s.offer_text.trim().to_owned(),
+            giros: s.offer_giros.clone(),
+            municipios: s.offer_municipios.clone(),
+            sizes: s.estratos.clone(),
+            signals: s.offer_signals.clone(),
+            threshold: s.fit_threshold,
+        }
+    }
+    fn threshold(&self) -> i64 {
+        if self.threshold == 0 && self.giros.is_empty() {
+            40
+        } else {
+            self.threshold
+        }
+    }
+}
+/// DENUE stratum label ("0 a 5 personas") → stratum code "1".."7".
+pub fn stratum_code(label: &str) -> Option<u8> {
+    let l = label.trim();
+    [
+        ("0 a 5", 1),
+        ("6 a 10", 2),
+        ("11 a 30", 3),
+        ("31 a 50", 4),
+        ("51 a 100", 5),
+        ("101 a 250", 6),
+        ("251", 7),
+    ]
+    .iter()
+    .find(|(prefix, _)| l.starts_with(prefix))
+    .map(|(_, c)| *c)
+}
+/// Months since a DENUE `fecha_alta` ("2019-11", "2019 11", "NOVIEMBRE 2019"…).
+fn months_since(raw: &str, today: NaiveDate) -> Option<i64> {
+    use chrono::Datelike;
+    let runs = raw
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    let year_pos = runs.iter().position(|s| s.len() == 4)?;
+    let year: i64 = runs[year_pos].parse().ok()?;
+    let month: i64 = runs
+        .get(year_pos + 1)
+        .and_then(|m| m.parse().ok())
+        .filter(|m| (1..=12).contains(m))
+        .unwrap_or(6);
+    let months = (i64::from(today.year()) - year) * 12 + (i64::from(today.month()) - month);
+    (months >= 0).then_some(months)
+}
+const SALES_SIGNALS: &[&str] = &[
+    "cotizacion",
+    "entregas",
+    "distribucion",
+    "sucursales",
+    "proyectos",
+    "servicio_tecnico",
+];
+/// Generic fit for any offer: giro 35 · tamaño 25 · zona 10 · señales 20 · negocio nuevo 10.
+pub fn offer_fit(
+    p: &Prospect,
+    types: &[String],
+    offer: &Offer,
+    today: NaiveDate,
+) -> (i64, Vec<ScoreItem>, Option<String>) {
+    let clase = p.clase_id.trim();
+    let matched = offer
+        .giros
+        .iter()
+        .filter(|g| clase.starts_with(g.as_str()))
+        .max_by_key(|g| g.len())
+        .cloned();
+    let (giro_pts, giro_note) = if offer.giros.is_empty() {
+        (20, "sin giros elegidos".to_owned())
+    } else if let Some(code) = &matched {
+        (35, format!("giro elegido: {}", crate::catalog::name(code)))
+    } else if offer
+        .giros
+        .iter()
+        .any(|g| clase.get(..2).is_some_and(|s| g.starts_with(s)))
+    {
+        (15, "mismo sector que tus giros".to_owned())
+    } else {
+        (0, "fuera de tus giros".to_owned())
+    };
+    let size = stratum_code(&p.estrato);
+    let wanted = offer
+        .sizes
+        .iter()
+        .filter_map(|s| s.parse::<u8>().ok())
+        .collect::<Vec<_>>();
+    let size_pts = match size {
+        _ if wanted.is_empty() => 25,
+        Some(c) if wanted.contains(&c) => 25,
+        Some(c) if wanted.iter().any(|w| w.abs_diff(c) == 1) => 12,
+        _ => 0,
+    };
+    let zone_pts = if offer.municipios.is_empty()
+        || offer
+            .municipios
+            .iter()
+            .any(|m| m.trim().eq_ignore_ascii_case(p.municipio.trim()))
+    {
+        10
+    } else {
+        0
+    };
+    let distinct = types.iter().collect::<HashSet<_>>();
+    let (signal_pts, signal_max, signal_note) = match offer.signals.as_str() {
+        "ninguno" => (0, 0, "sin paquete de señales".to_owned()),
+        "ventas" => {
+            let hits = SALES_SIGNALS
+                .iter()
+                .filter(|s| distinct.iter().any(|t| t.as_str() == **s))
+                .map(|s| signal_label(s))
+                .collect::<Vec<_>>();
+            (
+                (5 * hits.len() as i64).min(20),
+                20,
+                if hits.is_empty() {
+                    "ninguna".into()
+                } else {
+                    hits.join(", ")
+                },
+            )
+        }
+        "operacion" => {
+            let rel = related(types)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            (
+                (5 * rel.len() as i64).min(20),
+                20,
+                if rel.is_empty() {
+                    "ninguna".into()
+                } else {
+                    rel.iter()
+                        .map(|t| signal_label(t))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                },
+            )
+        }
+        _ => {
+            let site = p.sitio.trim().to_lowercase();
+            if site.is_empty() {
+                (20, 20, "sin sitio web declarado".to_owned())
+            } else {
+                let mut pts = 0;
+                let mut notes = Vec::new();
+                if !site.starts_with("https://") {
+                    pts += 10;
+                    notes.push("sitio sin HTTPS");
+                }
+                if p.whatsapp.trim().is_empty() {
+                    pts += 5;
+                    notes.push("sin WhatsApp en su sitio");
+                }
+                if p.correo_web.trim().is_empty() {
+                    pts += 5;
+                    notes.push("sin correo en su sitio");
+                }
+                (
+                    pts,
+                    20,
+                    if notes.is_empty() {
+                        "sitio completo".into()
+                    } else {
+                        notes.join(", ")
+                    },
+                )
+            }
+        }
+    };
+    let age = months_since(&p.fecha_alta, today);
+    let new_pts = match age {
+        Some(m) if m <= 24 => 10,
+        Some(m) if m <= 48 => 5,
+        _ => 0,
+    };
+    let items = vec![
+        item("giro", "Giro", giro_pts, 35, giro_note),
+        item("estrato", "Tamaño", size_pts, 25, &p.estrato),
+        item(
+            "zona",
+            "Zona",
+            zone_pts,
+            10,
+            if offer.municipios.is_empty() {
+                "todas las zonas"
+            } else {
+                &p.municipio
+            },
+        ),
+        item(
+            "senales",
+            "Señales del sitio",
+            signal_pts,
+            signal_max,
+            signal_note,
+        ),
+        item(
+            "antiguedad",
+            "Negocio nuevo",
+            new_pts,
+            10,
+            if p.fecha_alta.trim().is_empty() {
+                "sin fecha de alta"
+            } else {
+                &p.fecha_alta
+            },
+        ),
+    ];
+    let mut items = items;
+    let raw: i64 = items.iter().map(|i| i.pts).sum();
+    if !offer.giros.is_empty() && matched.is_none() && raw > 45 {
+        items.push(item(
+            "limite",
+            "Fuera de tus giros",
+            45 - raw,
+            raw - 45,
+            "tope de 45 para giros que no elegiste",
+        ));
+    }
+    (items.iter().map(|i| i.pts).sum(), items, matched)
+}
+#[allow(clippy::too_many_arguments)]
+pub fn analyze_with(
+    p: &Prospect,
+    signals: &[Signal],
+    group: Group,
+    contacted: bool,
+    today: NaiveDate,
+    profile: Profile,
+    offer: &Offer,
+) -> Analysis {
     let mut row = p.clone();
     row.group_key = group.group_key.clone();
     row.group_reason = group.group_reason.clone();
@@ -698,7 +974,21 @@ pub fn analyze(
         .iter()
         .map(|s| s.signal_type.clone())
         .collect::<Vec<_>>();
-    let (fit, fit_items) = if profile == Profile::Automatizacion {
+    let mut chosen_giro = false;
+    let (fit, fit_items) = if profile == Profile::MiOferta {
+        let (fit, items, matched) = offer_fit(&row, &types, offer, today);
+        if let Some(code) = matched {
+            chosen_giro = true;
+            g.display = crate::catalog::name(&code);
+            g.giro = g.display.clone();
+        }
+        g.hypothesis = if offer.text.is_empty() {
+            "podría ser un buen candidato para lo que ofreces.".into()
+        } else {
+            format!("podría interesarle {}.", offer.text)
+        };
+        (fit, items)
+    } else if profile == Profile::Automatizacion {
         fit(&row, &g, &types)
     } else {
         let sector = if ["46", "72", "54", "81", "61", "62", "71"]
@@ -768,7 +1058,17 @@ pub fn analyze(
         .take(3)
         .map(|s| signal_label(s))
         .collect::<Vec<_>>();
-    let (hyp, basis, confidence) = if profile == Profile::WebMarketing {
+    let (hyp, basis, confidence) = if profile == Profile::MiOferta {
+        (
+            format!("Por el giro ({}), {}", g.display, g.hypothesis),
+            if rel.is_empty() {
+                "Giro y tamaño elegidos en Mi oferta".into()
+            } else {
+                format!("Mi oferta + evidencia web: {}", rel.join(", "))
+            },
+            if chosen_giro { "media" } else { "baja" }.into(),
+        )
+    } else if profile == Profile::WebMarketing {
         (
             format!("Por el giro ({}), {}", g.display, g.hypothesis),
             "Regla de oferta web/marketing; requiere diagnóstico".into(),
@@ -795,7 +1095,18 @@ pub fn analyze(
             },
         )
     };
-    let action = next_action(&row, fit, !types.is_empty(), today);
+    let action = if profile == Profile::MiOferta {
+        next_action_with(
+            &row,
+            fit,
+            !types.is_empty(),
+            today,
+            offer.threshold(),
+            chosen_giro,
+        )
+    } else {
+        next_action(&row, fit, !types.is_empty(), today)
+    };
     Analysis {
         giro: g.giro,
         giro_display: g.display,
@@ -808,5 +1119,6 @@ pub fn analyze(
         hypothesis_confidence: confidence,
         action,
         group,
+        offer_gate: (profile == Profile::MiOferta).then_some((offer.threshold(), chosen_giro)),
     }
 }

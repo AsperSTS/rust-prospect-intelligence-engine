@@ -207,7 +207,34 @@ pub struct Settings {
     pub daily_research: usize,
     pub daily_contacts: usize,
     pub daily_followups: usize,
+    /// Operator screens (metrics, territories, opportunities, indicators, offer profiles).
+    pub advanced_mode: bool,
+    /// What the user sells, in one short phrase ("páginas web para negocios").
+    pub offer_text: String,
+    /// SCIAN codes the user targets: 2 (sector) to 6 (clase) digits.
+    pub offer_giros: Vec<String>,
+    /// Preferred municipalities (DENUE names); empty means all score equally.
+    pub offer_municipios: Vec<String>,
+    /// Web signal pack: digital | ventas | operacion | ninguno.
+    pub offer_signals: String,
+    /// Minimum fit to suggest contacting a business today.
+    pub fit_threshold: i64,
 }
+pub const OFFER_SIGNAL_PACKS: &[(&str, &str)] = &[
+    (
+        "digital",
+        "Presencia digital (vendes webs, marketing o redes)",
+    ),
+    (
+        "ventas",
+        "Ventas y atención (vendes software, CRM, cobranza)",
+    ),
+    (
+        "operacion",
+        "Operación (vendes a industria, logística, producción)",
+    ),
+    ("ninguno", "Ninguno (sólo giro, tamaño, zona y antigüedad)"),
+];
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -225,13 +252,19 @@ impl Default for Settings {
             owner_portfolio: String::new(),
             owner_linkedin: String::new(),
             owner_website: String::new(),
-            profile: "automatizacion".into(),
+            profile: "mi_oferta".into(),
             theme: "light".into(),
             entities: vec!["21".into(), "29".into()],
             estratos: vec!["3".into(), "4".into(), "5".into()],
             daily_research: 5,
             daily_contacts: 3,
             daily_followups: 1,
+            advanced_mode: false,
+            offer_text: String::new(),
+            offer_giros: Vec::new(),
+            offer_municipios: Vec::new(),
+            offer_signals: "digital".into(),
+            fit_threshold: 40,
         }
     }
 }
@@ -357,7 +390,25 @@ impl Settings {
         {
             return Err(invalid("Enlace de perfil inválido o demasiado largo"));
         }
-        if !["automatizacion", "web_marketing"].contains(&self.profile.as_str())
+        if self.offer_text.chars().count() > 300
+            || self.offer_giros.len() > 200
+            || self
+                .offer_giros
+                .iter()
+                .any(|g| !(2..=6).contains(&g.len()) || !g.bytes().all(|b| b.is_ascii_digit()))
+            || self.offer_municipios.len() > 500
+            || self
+                .offer_municipios
+                .iter()
+                .any(|m| m.chars().count() > 120)
+            || !OFFER_SIGNAL_PACKS
+                .iter()
+                .any(|(id, _)| *id == self.offer_signals)
+            || !(0..=100).contains(&self.fit_threshold)
+        {
+            return Err(invalid("Datos de Mi oferta inválidos"));
+        }
+        if !["automatizacion", "web_marketing", "mi_oferta"].contains(&self.profile.as_str())
             || !["light", "dark"].contains(&self.theme.as_str())
         {
             return Err(invalid("Perfil o tema inválidos"));

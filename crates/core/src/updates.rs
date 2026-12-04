@@ -41,11 +41,45 @@ pub struct DenueScope {
     pub entity: String,
     pub sector: String,
     pub sub: String,
+    /// SCIAN rama (4 digits) or "0".
+    pub rama: String,
+    /// SCIAN clase (6 digits) or "0".
+    pub clase: String,
     pub stratum: String,
+}
+/// Split a 2–6 digit SCIAN code into the DENUE (sector, subsector, rama, clase) path segments.
+pub fn split_scian(code: &str) -> Result<(String, String, String, String)> {
+    if !(2..=6).contains(&code.len())
+        || code.len() == 5
+        || !code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid("Código de giro inválido: usa 2, 3, 4 o 6 dígitos"));
+    }
+    let part = |n: usize| {
+        if code.len() >= n {
+            code[..n].to_owned()
+        } else {
+            "0".to_owned()
+        }
+    };
+    Ok((
+        part(2),
+        part(3),
+        part(4),
+        if code.len() == 6 {
+            code.to_owned()
+        } else {
+            "0".into()
+        },
+    ))
 }
 pub fn scopes(settings: &Settings, profile: Profile) -> Result<Vec<DenueScope>> {
     settings.validate()?;
+    if profile == Profile::MiOferta {
+        return offer_scopes(settings);
+    }
     let sectors = match profile {
+        Profile::MiOferta => unreachable!("handled above"),
         Profile::Automatizacion => vec![
             ("31", "0"),
             ("32", "0"),
@@ -94,6 +128,8 @@ pub fn scopes(settings: &Settings, profile: Profile) -> Result<Vec<DenueScope>> 
                             entity: entity.clone(),
                             sector: sector.into(),
                             sub: sub.into(),
+                            rama: "0".into(),
+                            clase: "0".into(),
                             stratum: stratum.clone(),
                         })
                         .collect::<Vec<_>>()
@@ -101,6 +137,39 @@ pub fn scopes(settings: &Settings, profile: Profile) -> Result<Vec<DenueScope>> 
                 .collect::<Vec<_>>()
         })
         .collect())
+}
+fn offer_scopes(settings: &Settings) -> Result<Vec<DenueScope>> {
+    let mut codes = settings.offer_giros.clone();
+    codes.sort();
+    codes.dedup();
+    let mut entities = settings
+        .entities
+        .iter()
+        .map(|e| format!("{:02}", e.parse::<u8>().expect("validated entity")))
+        .collect::<Vec<_>>();
+    entities.sort();
+    entities.dedup();
+    let mut sizes = settings.estratos.clone();
+    sizes.sort();
+    sizes.dedup();
+    let mut out = Vec::new();
+    for entity in &entities {
+        for code in &codes {
+            let (sector, sub, rama, clase) = split_scian(code)?;
+            for stratum in &sizes {
+                out.push(DenueScope {
+                    key: format!("denue:mi_oferta:{entity}:{code}:{stratum}"),
+                    entity: entity.clone(),
+                    sector: sector.clone(),
+                    sub: sub.clone(),
+                    rama: rama.clone(),
+                    clase: clase.clone(),
+                    stratum: stratum.clone(),
+                });
+            }
+        }
+    }
+    Ok(out)
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScopeProgress {
@@ -326,6 +395,9 @@ pub async fn pull_batch(
     mode: ImportMode,
     control: &JobControl,
 ) -> Result<usize> {
+    if profile == Profile::MiOferta && settings.offer_giros.is_empty() {
+        return Err(invalid("Elige al menos un giro en Ajustes → Mi oferta"));
+    }
     let token = db.paths.secrets()?.denue;
     if token.is_empty() {
         return Err(invalid(
@@ -344,6 +416,8 @@ pub async fn pull_batch(
                     &scope.entity,
                     &scope.sector,
                     &scope.sub,
+                    &scope.rama,
+                    &scope.clase,
                     &scope.stratum,
                     start,
                     &control,

@@ -201,6 +201,9 @@ pub struct Analysis {
     pub hypothesis_confidence: String,
     pub action: Action,
     pub group: Group,
+    /// Mi oferta only: contact threshold and whether the giro was chosen, kept for CRM refreshes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_gate: Option<(i64, bool)>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
@@ -221,24 +224,30 @@ pub enum Profile {
     #[default]
     Automatizacion,
     WebMarketing,
+    /// The end user's own offer, configured in Ajustes → Mi oferta.
+    MiOferta,
 }
 impl Profile {
     pub fn id(self) -> &'static str {
         match self {
             Self::Automatizacion => "automatizacion",
             Self::WebMarketing => "web_marketing",
+            Self::MiOferta => "mi_oferta",
         }
     }
+    pub const ALL: [Self; 3] = [Self::Automatizacion, Self::WebMarketing, Self::MiOferta];
     pub fn label(self) -> &'static str {
         match self {
             Self::Automatizacion => "Automatización y sistemas",
             Self::WebMarketing => "Web y marketing",
+            Self::MiOferta => "Mi oferta",
         }
     }
     pub fn parse(s: &str) -> Result<Self> {
         match s {
             "automatizacion" => Ok(Self::Automatizacion),
             "web_marketing" => Ok(Self::WebMarketing),
+            "mi_oferta" => Ok(Self::MiOferta),
             _ => Err(invalid("Perfil inválido")),
         }
     }

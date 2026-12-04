@@ -14,6 +14,10 @@ pub struct Templates {
     pub whatsapp: BTreeMap<String, String>,
     pub email: BTreeMap<String, String>,
     pub seguimiento: BTreeMap<String, String>,
+    /// Perfil «Mi oferta»: `wa_*`, `em_N_asunto`/`em_N_cuerpo` y `fu_d3`/`fu_d7`/`fu_d14`.
+    /// Ausente en archivos locales antiguos; entonces se usan los valores incluidos.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mi_oferta: BTreeMap<String, String>,
     pub giros: BTreeMap<String, BTreeMap<String, String>>,
     /// Reusable user data: visible label → value. Templates reference it as `{data_key(label)}`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -21,7 +25,7 @@ pub struct Templates {
 }
 
 /// Placeholder names owned by the application; user data cannot shadow them.
-pub const RESERVED_KEYS: [&str; 13] = [
+pub const RESERVED_KEYS: [&str; 15] = [
     "nombre",
     "owner",
     "owner_corto",
@@ -35,6 +39,8 @@ pub const RESERVED_KEYS: [&str; 13] = [
     "pregunta",
     "ejemplo",
     "obs",
+    "oferta",
+    "problema",
 ];
 
 /// Placeholder key for a reusable datum: lowercase words joined by `_`.
@@ -400,6 +406,115 @@ fn render(source: &str, values: &BTreeMap<String, String>) -> String {
     rendered.trim().into()
 }
 
+/// Built-in `[mi_oferta]` section, used for keys missing from an older user file.
+fn bundled_mi_oferta() -> &'static BTreeMap<String, String> {
+    static BUNDLED: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
+        Templates::parse_toml(BUNDLED_TEMPLATES)
+            .map(|t| t.mi_oferta)
+            .unwrap_or_default()
+    });
+    &BUNDLED
+}
+
+/// User keys win; any key the user file lacks comes from the built-in defaults.
+fn mi_oferta_map(t: &Templates) -> BTreeMap<String, String> {
+    let mut map = bundled_mi_oferta().clone();
+    map.extend(t.mi_oferta.iter().map(|(k, v)| (k.clone(), v.clone())));
+    map
+}
+
+fn with_final_stop(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() || text.ends_with(['.', '!', '?']) {
+        text.into()
+    } else {
+        format!("{text}.")
+    }
+}
+
+fn mi_oferta_values(
+    p: &Prospect,
+    settings: &Settings,
+    templates: &Templates,
+) -> BTreeMap<String, String> {
+    let mut values = vars(p, settings, templates, "");
+    values.insert("oferta".into(), settings.offer_text.trim().into());
+    values.insert(
+        "problema".into(),
+        with_final_stop(&settings.owner_credential),
+    );
+    values
+}
+
+/// Renders a `[mi_oferta]` template. Sentences that need an empty `{oferta}` or
+/// `{problema}` are dropped so the text never shows a hole.
+fn render_mi_oferta(source: &str, values: &BTreeMap<String, String>) -> String {
+    static OFFER_SENTENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[^.!?\n]*\{oferta\}[^.!?\n]*[.!?][ \t]*").unwrap());
+    static PROBLEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{problema\}[ \t]*").unwrap());
+    static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t]{2,}").unwrap());
+    static BLANKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n{3,}").unwrap());
+    let empty = |key: &str| values.get(key).is_none_or(|v| v.trim().is_empty());
+    let mut text = source.to_owned();
+    if empty("oferta") {
+        text = OFFER_SENTENCE.replace_all(&text, "").into_owned();
+    }
+    if empty("problema") {
+        text = PROBLEM.replace_all(&text, "").into_owned();
+    }
+    let text = render(&text, values);
+    let text = text
+        .lines()
+        .map(|line| SPACES.replace_all(line.trim_end(), " ").into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    BLANKS.replace_all(&text, "\n\n").trim().into()
+}
+
+fn first_mi_oferta(
+    p: &Prospect,
+    channel: &str,
+    settings: &Settings,
+    templates: &Templates,
+) -> Message {
+    let map = mi_oferta_map(templates);
+    let values = mi_oferta_values(p, settings, templates);
+    if channel == "whatsapp" {
+        let keys = map.keys().filter(|k| k.starts_with("wa_")).cloned();
+        let key = choose_key(keys.collect(), &p.id, "whatsapp").unwrap_or_else(|| "wa_A".into());
+        return Message {
+            canal: channel.into(),
+            variante: format!("OF-WA-{}", key.trim_start_matches("wa_")),
+            cuerpo: render_mi_oferta(&map[&key], &values),
+            asunto: String::new(),
+            problemas: vec![],
+        };
+    }
+    let bodies = map
+        .keys()
+        .filter(|k| k.starts_with("em_") && k.ends_with("_cuerpo"))
+        .cloned()
+        .collect();
+    let body_key = choose_key(bodies, &p.id, "email-body").unwrap_or_else(|| "em_1_cuerpo".into());
+    let id = body_key
+        .trim_start_matches("em_")
+        .trim_end_matches("_cuerpo");
+    let mut subject = map
+        .get(&format!("em_{id}_asunto"))
+        .map(|tpl| render_mi_oferta(tpl, &values))
+        .unwrap_or_default();
+    if subject.chars().count() > 60 {
+        subject = "Una consulta breve".into();
+    }
+    Message {
+        canal: channel.into(),
+        variante: format!("OF-EM-{id}"),
+        cuerpo: render_mi_oferta(&map[&body_key], &values),
+        asunto: subject,
+        problemas: vec![],
+    }
+}
+
 pub fn first(
     p: &Prospect,
     channel: &str,
@@ -422,7 +537,9 @@ pub fn first(
             .unwrap_or(""),
     );
 
-    let mut message = if profile == Profile::WebMarketing {
+    let mut message = if profile == Profile::MiOferta {
+        first_mi_oferta(p, channel, settings, templates)
+    } else if profile == Profile::WebMarketing {
         let question =
             "¿Con quién podría revisar cómo reciben hoy consultas de nuevos clientes por internet?";
         if channel == "whatsapp" {
@@ -520,7 +637,13 @@ pub fn followup(
         _ => "d14",
     };
     let values = vars(p, settings, templates, "");
-    let (text, key) = if profile == Profile::Automatizacion {
+    let (text, key) = if profile == Profile::MiOferta {
+        let text = mi_oferta_map(templates)
+            .get(&format!("fu_{base}"))
+            .map(|tpl| render_mi_oferta(tpl, &mi_oferta_values(p, settings, templates)))
+            .unwrap_or_default();
+        (text, base.into())
+    } else if profile == Profile::Automatizacion {
         let key = followup_key(templates, &p.id, base);
         (render(&templates.seguimiento[&key], &values), key)
     } else {
@@ -536,10 +659,10 @@ pub fn followup(
         canal: "seguimiento".into(),
         variante: format!(
             "{}FU-{key}",
-            if profile == Profile::WebMarketing {
-                "WEB-"
-            } else {
-                ""
+            match profile {
+                Profile::WebMarketing => "WEB-",
+                Profile::MiOferta => "OF-",
+                Profile::Automatizacion => "",
             }
         ),
         problemas: validate(&text, "seguimiento", "", false, settings),
@@ -786,5 +909,192 @@ mod editor_tests {
         )
         .unwrap();
         assert!(!legacy.asunto.is_empty());
+    }
+
+    fn offer_prospect() -> Prospect {
+        Prospect {
+            id: "of-1".into(),
+            nombre: "Dulces Lupita".into(),
+            giro: "Otro".into(),
+            giro_display: "dulcerías".into(),
+            ..Prospect::default()
+        }
+    }
+
+    fn offer_settings(with_offer: bool) -> Settings {
+        Settings {
+            owner_name: "Ana Torres".into(),
+            owner_whatsapp: "5512345678".into(),
+            offer_text: if with_offer {
+                "páginas web para negocios".into()
+            } else {
+                String::new()
+            },
+            owner_credential: if with_offer {
+                "Ayudo a negocios locales a recibir más clientes".into()
+            } else {
+                String::new()
+            },
+            ..Settings::default()
+        }
+    }
+
+    fn assert_clean(text: &str) {
+        assert!(!text.contains('{') && !text.contains('}'), "{text}");
+        assert!(!text.contains("  "), "{text}");
+        assert!(!text.contains(" ."), "{text}");
+        assert!(!text.contains("..") && !text.contains(". ."), "{text}");
+    }
+
+    #[test]
+    fn mi_oferta_renders_with_and_without_offer_text() {
+        let templates = Templates::parse_toml(Templates::bundled_source()).unwrap();
+        templates.validate().unwrap();
+        for with_offer in [true, false] {
+            let settings = offer_settings(with_offer);
+            for id in ["of-1", "of-2", "of-3", "of-4", "of-5", "of-6", "of-7"] {
+                let prospect = Prospect {
+                    id: id.into(),
+                    ..offer_prospect()
+                };
+                for channel in ["whatsapp", "email"] {
+                    let msg = first(
+                        &prospect,
+                        channel,
+                        &[],
+                        &settings,
+                        &templates,
+                        Profile::MiOferta,
+                    )
+                    .unwrap();
+                    assert!(msg.variante.starts_with("OF-"));
+                    assert_clean(&msg.cuerpo);
+                    assert_clean(&msg.asunto);
+                    assert!(msg.cuerpo.contains("Dulces Lupita"), "{}", msg.cuerpo);
+                    assert!(
+                        msg.problemas.is_empty(),
+                        "{:?} {}",
+                        msg.problemas,
+                        msg.cuerpo
+                    );
+                    let lower = msg.cuerpo.to_lowercase();
+                    assert!(!lower.contains("software") && !lower.contains("automatiza"));
+                    if !with_offer {
+                        assert!(!msg.cuerpo.contains("páginas web"), "{}", msg.cuerpo);
+                        assert!(!msg.cuerpo.contains("recibir más clientes"));
+                    } else {
+                        let all = msg.cuerpo.contains("páginas web para negocios")
+                            || msg.cuerpo.contains("recibir más clientes.");
+                        assert!(all, "{}", msg.cuerpo);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mi_oferta_variants_are_deterministic_and_varied() {
+        let templates = Templates::parse_toml(Templates::bundled_source()).unwrap();
+        let settings = offer_settings(true);
+        let mut seen = BTreeSet::new();
+        for n in 0..40 {
+            let prospect = Prospect {
+                id: format!("id-{n}"),
+                ..offer_prospect()
+            };
+            let a = first(
+                &prospect,
+                "whatsapp",
+                &[],
+                &settings,
+                &templates,
+                Profile::MiOferta,
+            )
+            .unwrap();
+            let b = first(
+                &prospect,
+                "whatsapp",
+                &[],
+                &settings,
+                &templates,
+                Profile::MiOferta,
+            )
+            .unwrap();
+            assert_eq!(a, b);
+            seen.insert(a.variante);
+        }
+        assert_eq!(seen.len(), 4);
+    }
+
+    #[test]
+    fn mi_oferta_followups_cover_all_steps() {
+        let templates = Templates::parse_toml(Templates::bundled_source()).unwrap();
+        for with_offer in [true, false] {
+            let settings = offer_settings(with_offer);
+            for step in 1..=3 {
+                let msg = followup(
+                    &offer_prospect(),
+                    step,
+                    &settings,
+                    &templates,
+                    Profile::MiOferta,
+                );
+                assert_eq!(msg.canal, "seguimiento");
+                assert!(msg.variante.starts_with("OF-FU-d"), "{}", msg.variante);
+                assert!(!msg.cuerpo.is_empty());
+                assert_clean(&msg.cuerpo);
+                assert!(
+                    msg.problemas.is_empty(),
+                    "{:?} {}",
+                    msg.problemas,
+                    msg.cuerpo
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mi_oferta_falls_back_to_bundled_when_user_file_lacks_section() {
+        let home = tempfile::tempdir().unwrap();
+        let mut legacy = Templates::parse_toml(Templates::bundled_source()).unwrap();
+        legacy.mi_oferta.clear();
+        let source = legacy.to_toml().unwrap();
+        assert!(!source.contains("mi_oferta"));
+        Templates::save(home.path(), &source).unwrap();
+        let loaded = Templates::load(home.path()).unwrap();
+        assert!(loaded.mi_oferta.is_empty());
+        let settings = offer_settings(true);
+        let wa = first(
+            &offer_prospect(),
+            "whatsapp",
+            &[],
+            &settings,
+            &loaded,
+            Profile::MiOferta,
+        )
+        .unwrap();
+        assert!(wa.cuerpo.contains("Dulces Lupita"));
+        assert_clean(&wa.cuerpo);
+        let mail = first(
+            &offer_prospect(),
+            "email",
+            &[],
+            &settings,
+            &loaded,
+            Profile::MiOferta,
+        )
+        .unwrap();
+        assert!(!mail.asunto.is_empty());
+        let step = followup(&offer_prospect(), 2, &settings, &loaded, Profile::MiOferta);
+        assert!(!step.cuerpo.is_empty());
+        // A partial user section overrides only its own keys.
+        let mut partial = loaded.clone();
+        partial
+            .mi_oferta
+            .insert("fu_d7".into(), "Propio {nombre}".into());
+        let own = followup(&offer_prospect(), 2, &settings, &partial, Profile::MiOferta);
+        assert_eq!(own.cuerpo, "Propio Dulces Lupita");
+        let still = followup(&offer_prospect(), 1, &settings, &partial, Profile::MiOferta);
+        assert!(still.cuerpo.contains("Dulces Lupita"));
     }
 }

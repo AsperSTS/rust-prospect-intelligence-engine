@@ -457,6 +457,7 @@ pub(crate) fn FirstRunCredentialsModal() -> Element {
     let mut onboarding = consume_context::<OnboardingControl>();
     let paths = services.db.paths.clone();
     let configured = paths.secrets().unwrap_or_default();
+    let advanced = prospect_core::Settings::load(&paths).is_ok_and(|s| s.advanced_mode);
     let desktop = services.layout != Layout::Ios;
 
     let form = use_token_form();
@@ -580,7 +581,7 @@ pub(crate) fn FirstRunCredentialsModal() -> Element {
                                 placeholder: if configured.denue.is_empty() { "Pega tu token DENUE" } else { "Ya configurado · pega otro para reemplazarlo" },
                             }
                         }
-                        div { class:"onboarding-field optional",
+                        div { class:"onboarding-field optional", hidden: !advanced,
                             div { class:"onboarding-field-head",
                                 div { class:"onboarding-field-title",
                                     TokenFieldIcon { kind: TokenFieldKind::Indicators }
@@ -605,7 +606,7 @@ pub(crate) fn FirstRunCredentialsModal() -> Element {
                                 placeholder: if configured.inegi.is_empty() { "Opcional · si lo omites se usa tu token DENUE" } else { "Ya configurado · pega otro para reemplazarlo" },
                             }
                         }
-                        div { class:"onboarding-field optional",
+                        div { class:"onboarding-field optional", hidden: !advanced,
                             div { class:"onboarding-field-head",
                                 div { class:"onboarding-field-title",
                                     TokenFieldIcon { kind: TokenFieldKind::Currency }

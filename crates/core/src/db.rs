@@ -73,6 +73,7 @@ impl Db {
                 let result = Connection::open(&worker_paths.db)
                     .map_err(Error::from)
                     .and_then(|mut c| {
+                        restrict_db_files(&worker_paths.db)?;
                         initialize(&mut c, &worker_paths)?;
                         messages::Templates::ensure_file(&worker_paths.home)?;
                         Ok(c)
@@ -393,6 +394,22 @@ CREATE INDEX IF NOT EXISTS ix_inter_prospect ON interactions(prospect_id,created
 CREATE INDEX IF NOT EXISTS ix_signals_prospect ON web_signals(prospect_id);
 CREATE INDEX IF NOT EXISTS ix_dominio ON prospectos(dominio);
 "#;
+/// The database holds real contacts: keep it and its SQLite sidecars owner-only.
+fn restrict_db_files(db: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = PathBuf::from(format!("{}{suffix}", db.display()));
+            if path.exists() {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db;
+    Ok(())
+}
 pub fn initialize(c: &mut Connection, paths: &AppPaths) -> Result<()> {
     c.busy_timeout(Wait::from_secs(5))?;
     c.execute_batch("PRAGMA foreign_keys=ON;")?;
@@ -919,7 +936,7 @@ fn analyze_all(
         .map(|p| groups[&p.id].group_key.clone())
         .collect::<HashSet<_>>();
     let already_scored = if only_new {
-        let mut st = c.prepare("SELECT prospect_id FROM profile_scores WHERE profile_id IN ('automatizacion','web_marketing') GROUP BY prospect_id HAVING COUNT(*)=2")?;
+        let mut st = c.prepare("SELECT prospect_id FROM profile_scores WHERE profile_id IN ('automatizacion','web_marketing','mi_oferta') GROUP BY prospect_id HAVING COUNT(*)=3")?;
         st.query_map([], |r| r.get::<_, String>(0))?
             .collect::<std::result::Result<HashSet<_>, _>>()?
     } else {
@@ -949,18 +966,20 @@ fn analyze_all(
         };
     });
     let templates = messages::Templates::load(&paths.home)?;
+    let offer = rules::Offer::from_settings(settings);
     let tx = c.transaction()?;
     for (i, p) in targets.iter().enumerate() {
         control.check()?;
         let signals = signals(&tx, &p.id)?;
-        for profile in [Profile::Automatizacion, Profile::WebMarketing] {
-            let analysis = rules::analyze(
+        for profile in Profile::ALL {
+            let analysis = rules::analyze_with(
                 p,
                 &signals,
                 groups[&p.id].clone(),
                 contacted.contains(&groups[&p.id].group_key),
                 today,
                 profile,
+                &offer,
             );
             let mut rendered = (*p).clone();
             rendered.giro = analysis.giro.clone();
@@ -1259,7 +1278,7 @@ fn refresh_scores(c: &Connection, target: Option<&str>, today: NaiveDate) -> Res
             .into_iter()
             .map(|s| s.signal_type)
             .collect::<Vec<_>>();
-        for profile in [Profile::Automatizacion, Profile::WebMarketing] {
+        for profile in Profile::ALL {
             let cached = c
                 .query_row(
                     "SELECT analysis_json FROM profile_scores WHERE prospect_id=? AND profile_id=?",
@@ -1280,7 +1299,17 @@ fn refresh_scores(c: &Connection, target: Option<&str>, today: NaiveDate) -> Res
                     contacted.contains(&p.group_key),
                     today,
                 );
-                let action = rules::next_action(&row, a.fit_score, !types.is_empty(), today);
+                let action = match a.offer_gate {
+                    Some((threshold, chosen)) => rules::next_action_with(
+                        &row,
+                        a.fit_score,
+                        !types.is_empty(),
+                        today,
+                        threshold,
+                        chosen,
+                    ),
+                    None => rules::next_action(&row, a.fit_score, !types.is_empty(), today),
+                };
                 if fit_changed
                     || score != a.priority_score
                     || items != a.priority_breakdown
@@ -1403,6 +1432,19 @@ fn write_export(
 mod read_cache_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[cfg(unix)]
+    #[test]
+    fn database_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::TempDir::new().unwrap();
+        let paths = AppPaths::at(temp.path()).unwrap();
+        std::fs::write(&paths.db, b"").unwrap();
+        std::fs::set_permissions(&paths.db, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _db = Db::open(paths.clone()).unwrap();
+        let mode = std::fs::metadata(&paths.db).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 
     #[tokio::test]
     async fn reads_are_coalesced_and_invalidated_even_after_failed_writes() {

@@ -151,6 +151,8 @@ impl GovernmentClient {
         entity: &str,
         sector: &str,
         subsector: &str,
+        rama: &str,
+        clase: &str,
         stratum: &str,
         start: usize,
         control: &JobControl,
@@ -161,13 +163,15 @@ impl GovernmentClient {
         if !entity.chars().all(|c| c.is_ascii_digit())
             || !sector.chars().all(|c| c.is_ascii_digit())
             || !subsector.chars().all(|c| c.is_ascii_digit())
+            || !rama.chars().all(|c| c.is_ascii_digit())
+            || !clase.chars().all(|c| c.is_ascii_digit())
             || !["1", "2", "3", "4", "5", "6", "7"].contains(&stratum)
         {
             return Err(invalid("Consulta DENUE inválida"));
         }
         let end = start + 199;
         let url = format!(
-            "https://www.inegi.org.mx/app/api/denue/v1/consulta/BuscarAreaActEstr/{entity}/0/0/0/0/{sector}/{subsector}/0/0/0/{start}/{end}/0/{stratum}/{token}"
+            "https://www.inegi.org.mx/app/api/denue/v1/consulta/BuscarAreaActEstr/{entity}/0/0/0/0/{sector}/{subsector}/{rama}/{clase}/0/{start}/{end}/0/{stratum}/{token}"
         );
         let value = self.json(url, None, control).await?;
         value

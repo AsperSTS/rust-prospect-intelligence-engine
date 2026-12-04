@@ -411,6 +411,7 @@ fn ProfilePanel(
 ) -> Element {
     let mut ui = use_context::<UiState>();
     let paths = consume_context::<Services>().db.paths;
+    let paths_mode = paths.clone();
     let snapshot = draft.read().clone();
     let datos = datos_rows.read();
     let error = use_signal(String::new);
@@ -446,6 +447,7 @@ fn ProfilePanel(
             div {
                 class: "form-body st-profile-body",
                 hidden: !is_open,
+                OfferBlock { draft }
                 div { class: "st-profile-grid",
                     label {
                         "Nombre completo"
@@ -569,6 +571,7 @@ fn ProfilePanel(
                         }
                         div { class: "st-goals",
                             label {
+                                hidden: !snapshot.advanced_mode,
                                 "Revisar"
                                 TextEntry {
                                     kind: "number",
@@ -587,6 +590,7 @@ fn ProfilePanel(
                                 }
                             }
                             label {
+                                hidden: !snapshot.advanced_mode,
                                 "Seguimientos"
                                 TextEntry {
                                     kind: "number",
@@ -617,9 +621,202 @@ fn ProfilePanel(
                             },
                         }
                     }
+                    div { class: "st-block st-profile-mode",
+                        div { class: "st-block-head",
+                            strong { "Modo avanzado" }
+                            span { class: "muted small", "Métricas, mapa, oportunidades, indicadores y perfiles de oferta" }
+                        }
+                        Segmented {
+                            name: "Modo avanzado",
+                            options: vec![("off".to_owned(), "Apagado"), ("on".to_owned(), "Encendido")],
+                            value: if snapshot.advanced_mode { "on".to_owned() } else { "off".to_owned() },
+                            onpick: move |mode: String| {
+                                // Like the theme, the mode applies and persists at once.
+                                let on = mode == "on";
+                                draft.write().advanced_mode = on;
+                                let mut applied = ui.settings.peek().clone();
+                                if applied.advanced_mode != on {
+                                    applied.advanced_mode = on;
+                                    if let Err(e) = applied.save(&paths_mode) {
+                                        ui.toast.set(e.to_string());
+                                    }
+                                    ui.settings.set(applied);
+                                }
+                            },
+                        }
+                    }
                 }
                 if !error.read().is_empty() {
                     p { class: "error small", role: "alert", "{error}" }
+                }
+            }
+        }
+    }
+}
+
+/// "Mi oferta": what the user sells, which giros to download and how to score fit.
+#[component]
+fn OfferBlock(mut draft: Signal<Settings>) -> Element {
+    let mut search = use_signal(String::new);
+    let mut scian = use_signal(String::new);
+    let mut scian_error = use_signal(String::new);
+    let snapshot = draft.read().clone();
+    let query = search.read().clone();
+    let matches: Vec<(&'static str, &'static str)> = if query.trim().is_empty() {
+        Vec::new()
+    } else {
+        prospect_core::catalog::search(&query)
+            .into_iter()
+            .filter(|p| !snapshot.offer_giros.iter().any(|c| c == p.code))
+            .take(6)
+            .map(|p| (p.code, p.name))
+            .collect()
+    };
+    rsx! {
+        div { class: "st-block st-offer",
+            div { class: "st-block-head",
+                strong { "Mi oferta" }
+                span { class: "muted small", "Define a quién buscar y qué tan buen candidato es cada negocio" }
+            }
+            div { class: "st-offer-grid",
+                label { class: "st-offer-wide",
+                    "¿Qué vendes?"
+                    TextEntry {
+                        initial: snapshot.offer_text.clone(),
+                        placeholder: "Ej. páginas web para negocios",
+                        oninput: move |e: FormEvent| {
+                            draft.write().offer_text = e.value().chars().take(300).collect();
+                        },
+                    }
+                }
+                div { class: "st-offer-wide st-offer-giros",
+                    label {
+                        "Giros"
+                        TextEntry {
+                            initial: query.clone(),
+                            placeholder: "Busca un giro: dentista, taller, restaurante…",
+                            oninput: move |e: FormEvent| search.set(e.value()),
+                        }
+                    }
+                    if !matches.is_empty() {
+                        ul { class: "st-offer-results", role: "listbox",
+                            for (code, name) in matches {
+                                li { key: "{code}",
+                                    button {
+                                        class: "st-offer-result",
+                                        r#type: "button",
+                                        onclick: move |_| {
+                                            let mut d = draft.write();
+                                            if !d.offer_giros.iter().any(|c| c == code) {
+                                                d.offer_giros.push(code.to_owned());
+                                            }
+                                            drop(d);
+                                            search.set(String::new());
+                                        },
+                                        span { "{name}" }
+                                        span { class: "muted small", "{code}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if snapshot.offer_giros.is_empty() {
+                        span { class: "muted small", "Elige al menos un giro para descargar negocios." }
+                    } else {
+                        div { class: "st-chips",
+                            for code in snapshot.offer_giros.clone() {
+                                {
+                                    let remove = code.clone();
+                                    let name = prospect_core::catalog::name(&code);
+                                    rsx! {
+                                        span { key: "{code}", class: "st-chip st-offer-chip",
+                                            "{name}"
+                                            button {
+                                                class: "st-icon-btn",
+                                                r#type: "button",
+                                                aria_label: format!("Quitar {name}"),
+                                                onclick: move |_| draft.write().offer_giros.retain(|c| *c != remove),
+                                                "×"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    div { class: "st-offer-scian",
+                        label {
+                            "Agregar código SCIAN"
+                            TextEntry {
+                                initial: scian.read().clone(),
+                                placeholder: "2, 3, 4 o 6 dígitos",
+                                inputmode: "numeric",
+                                oninput: move |e: FormEvent| {
+                                    scian.set(e.value());
+                                    scian_error.set(String::new());
+                                },
+                            }
+                        }
+                        button {
+                            class: "button secondary compact",
+                            r#type: "button",
+                            onclick: move |_| {
+                                let code = scian.peek().trim().to_owned();
+                                match prospect_core::updates::split_scian(&code) {
+                                    Ok(_) => {
+                                        let mut d = draft.write();
+                                        if !d.offer_giros.contains(&code) {
+                                            d.offer_giros.push(code);
+                                        }
+                                        drop(d);
+                                        scian.set(String::new());
+                                        scian_error.set(String::new());
+                                    }
+                                    Err(e) => scian_error.set(e.to_string()),
+                                }
+                            },
+                            "Agregar"
+                        }
+                    }
+                    if !scian_error.read().is_empty() {
+                        p { class: "error small", role: "alert", "{scian_error}" }
+                    }
+                }
+                label {
+                    "Tipo de señales"
+                    select {
+                        value: snapshot.offer_signals.clone(),
+                        onchange: move |e| draft.write().offer_signals = e.value(),
+                        for (id, label) in prospect_core::config::OFFER_SIGNAL_PACKS.iter().copied() {
+                            option { key: "{id}", value: id, selected: snapshot.offer_signals == id, "{label}" }
+                        }
+                    }
+                }
+                label {
+                    "Calificación mínima para contactar"
+                    TextEntry {
+                        kind: "number",
+                        inputmode: "numeric",
+                        initial: snapshot.fit_threshold.to_string(),
+                        oninput: move |e: FormEvent| if let Ok(v) = e.value().trim().parse::<i64>() {
+                            draft.write().fit_threshold = v.clamp(0, 100);
+                        },
+                    }
+                }
+                label { class: "st-offer-wide",
+                    "Municipios preferidos (opcional)"
+                    TextEntry {
+                        initial: snapshot.offer_municipios.join(", "),
+                        placeholder: "Ej. Monterrey, San Pedro Garza García",
+                        oninput: move |e: FormEvent| {
+                            draft.write().offer_municipios = e
+                                .value()
+                                .split(',')
+                                .map(|m| m.trim().to_owned())
+                                .filter(|m| !m.is_empty())
+                                .collect();
+                        },
+                    }
                 }
             }
         }
