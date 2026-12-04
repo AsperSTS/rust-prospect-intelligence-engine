@@ -196,7 +196,7 @@ jobs:
           if [ ! -f "$ISCC_EXE" ]; then
             choco install innosetup -y --no-progress
           fi
-          "$ISCC_EXE" "/DAppVersion=${VERSION}" "packaging/windows/installer.iss"
+          MSYS_NO_PATHCONV=1 "$ISCC_EXE" "/DAppVersion=${VERSION}" "packaging/windows/installer.iss"
           ./scripts/verify-public-hygiene.sh --archives
 
       - name: Subir artefactos Windows
