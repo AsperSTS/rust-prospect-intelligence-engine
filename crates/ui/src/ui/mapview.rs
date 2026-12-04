@@ -1,9 +1,10 @@
 //! "Mapa": saved businesses around the user's location.
-use super::{Screen, UiState, number, open_link};
-use crate::{Services, mapview::SlippyMap, view_cache::use_cached_read};
+use super::{Screen, UiState, copied, number, open_link};
+use crate::{Services, mapview::SlippyMap, view_cache::use_cached_read, wizard::format_mx_phone};
 use dioxus::prelude::*;
 use prospect_core::{
-    Profile, Query, View, contacts,
+    Profile, Query, View, catalog, contacts,
+    intelligence::TerritorialSummary,
     maps::{self, FitLevel, MapBusiness, MarkerLayer, NearbyFilter, Viewport},
 };
 use std::sync::Arc;
@@ -14,6 +15,12 @@ const MAX_LISTED: usize = 100;
 fn directions_url(b: &MapBusiness) -> String {
     format!(
         "https://www.google.com/maps/dir/?api=1&destination={:.6},{:.6}",
+        b.lat, b.lon
+    )
+}
+fn google_maps_url(b: &MapBusiness) -> String {
+    format!(
+        "https://www.google.com/maps/search/?api=1&query={:.6},{:.6}",
         b.lat, b.lon
     )
 }
@@ -58,20 +65,37 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
         radius_km: Some(5.0),
         ..Default::default()
     });
+    let mut search = use_signal(String::new);
+    let mut show_intel = use_signal(|| false);
     let mut selected = use_signal(String::new);
     let mut placing = use_signal(|| false);
     let current = view();
     let rules = filter();
-    let layer: MarkerLayer = maps::markers(&businesses, &current, &rules, MAX_MARKERS);
+    let query_fold = catalog::fold(&search.read());
+    let visible: Vec<MapBusiness> = if query_fold.is_empty() {
+        businesses.as_ref().clone()
+    } else {
+        businesses
+            .iter()
+            .filter(|b| {
+                catalog::fold(&b.name).contains(&query_fold)
+                    || catalog::fold(&b.giro).contains(&query_fold)
+                    || catalog::fold(&b.municipio).contains(&query_fold)
+            })
+            .cloned()
+            .collect()
+    };
+    let summary = TerritorialSummary::compute(&visible);
+    let layer: MarkerLayer = maps::markers(&visible, &current, &rules, MAX_MARKERS);
     let near = maps::nearby(
-        &businesses,
+        &visible,
         user,
         &NearbyFilter {
             radius_km: user.and(rules.radius_km),
             ..rules
         },
     );
-    let chosen = businesses.iter().position(|b| b.id == *selected.read());
+    let chosen = visible.iter().position(|b| b.id == *selected.read());
     let save_paths = paths.clone();
     let mut save_location = move |location: Option<(f64, f64)>| {
         let mut settings = ui.settings.peek().clone();
@@ -89,7 +113,8 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
         }
     };
     let mut remove_location = save_location.clone();
-    let list = businesses.clone();
+    let list = visible.clone();
+    let frame_list = visible.clone();
     let on_click = move |(x, y): (f64, f64)| {
         let v = *view.peek();
         if *placing.peek() {
@@ -129,36 +154,143 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                             view.set(Viewport{zoom,..v});
                         }
                     }, "Centrar en mí" }
+                    button { class:"button secondary compact", disabled:frame_list.is_empty(), onclick:move |_|{
+                        let size = *view.peek();
+                        let next = maps::initial_view(None, &frame_list).sized(size.width, size.height);
+                        view.set(next);
+                    }, "Encuadrar negocios" }
+                    button {
+                        class: if show_intel() { "button primary compact" } else { "button secondary compact" },
+                        disabled: businesses.is_empty(),
+                        aria_pressed: show_intel(),
+                        onclick: move |_| { let next = !*show_intel.peek(); show_intel.set(next); },
+                        if show_intel() { "Ocultar resumen" } else { "Resumen de zona" }
+                    }
                     if user.is_some() { button { class:"link-button small", onclick:move |_|remove_location(None), "Quitar ubicación" } }
                     span { class:"muted small", role:"status",
-                        if placing() { "Haz clic en el mapa donde estás." }
-                        else { "Mostrando {number(layer.shown)} de {number(layer.in_view)} negocios en vista" }
+                        "Mostrando {number(layer.shown)} de {number(layer.in_view)} en vista"
                     }
                     div { class:"map-legend",
                         for level in [FitLevel::High,FitLevel::Medium,FitLevel::Low] { span { i { class:"map-dot {level.id()}" } "{level.label()}" } }
                     }
                 }
+                if show_intel() && summary.total > 0 {
+                    div { class:"map-intel", role:"region", aria_label:"Resumen de zona",
+                        div { class:"map-intel-kpis",
+                            div { class:"map-intel-kpi",
+                                span { class:"muted small", "Calidad de oportunidades" }
+                                div { class:"map-semaphore-bar",
+                                    div { class:"seg high", style:"width: {summary.pct(summary.high_fit)}%" }
+                                    div { class:"seg medium", style:"width: {summary.pct(summary.medium_fit)}%" }
+                                    div { class:"seg low", style:"width: {summary.pct(summary.low_fit)}%" }
+                                }
+                                span { class:"small",
+                                    strong { "{summary.pct(summary.high_fit)}% alta" }
+                                    " · {summary.pct(summary.medium_fit)}% media · {summary.pct(summary.low_fit)}% baja"
+                                }
+                            }
+                            div { class:"map-intel-kpi",
+                                span { class:"muted small", "Sin página web" }
+                                strong { class:"map-kpi-num", "{summary.pct(summary.without_site)}%" }
+                                span { class:"muted small", "{number(summary.without_site)} de {number(summary.total)}" }
+                            }
+                            div { class:"map-intel-kpi",
+                                span { class:"muted small", "Listos para contactar" }
+                                strong { class:"map-kpi-num", "{summary.pct(summary.reachable)}%" }
+                                span { class:"muted small", "{number(summary.reachable)} con tel. o correo" }
+                            }
+                        }
+                        if !summary.top_municipalities.is_empty() {
+                            div { class:"map-intel-clusters",
+                                span { class:"muted small", "Zonas con más oportunidades — haz clic para verlas en Hoy:" }
+                                div { class:"map-cluster-list",
+                                    for c in summary.top_municipalities.iter().cloned() {
+                                        {
+                                            let (band_id, band_label) = c.lq_band();
+                                            let muni = c.municipio.clone();
+                                            rsx! {
+                                                button {
+                                                    key: "{c.municipio}",
+                                                    r#type: "button",
+                                                    class: "map-cluster-btn",
+                                                    onclick: move |_| {
+                                                        let mut u = ui;
+                                                        u.query.set(Query {
+                                                            profile,
+                                                            view: View::Today,
+                                                            municipio: muni.clone(),
+                                                            size: 60,
+                                                            ..Default::default()
+                                                        });
+                                                        u.screen.set(Screen::Today);
+                                                    },
+                                                    strong { "{c.municipio}" }
+                                                    span { class:"muted small", "{number(c.high_fit)} de {number(c.total)} recomendados" }
+                                                    span { class:"map-lq-badge {band_id}", "{band_label}" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if placing() {
+                    div { class:"map-placing-banner", role:"status",
+                        "Haz clic en cualquier punto del mapa para fijar tu ubicación."
+                    }
+                }
                 SlippyMap { home:paths.home.clone(), view, layer, selected:chosen, pin:user, radius_km:rules.radius_km, placing:placing(), on_click }
             }
             aside { class:"panel map-side", aria_label:"Cerca de mí",
-                if let Some(b)=chosen.map(|i|businesses[i].clone()) { BusinessCard { key:"{b.id}", profile, km:user.map(|o|maps::haversine_km(o,(b.lat,b.lon))), business:b, on_close:move |_|selected.set(String::new()) } }
+                if let Some(b)=chosen.map(|i|visible[i].clone()) { BusinessCard { key:"{b.id}", profile, km:user.map(|o|maps::haversine_km(o,(b.lat,b.lon))), business:b, on_close:move |_|selected.set(String::new()) } }
                 div { class:"panel-heading", h2 { "Cerca de mí" } span { class:"badge", "{number(near.len())}" } }
                 div { class:"map-filters",
-                    label { "Radio " select { disabled:user.is_none(), value:rules.radius_km.map_or("0".into(),|km|format!("{km}")),
-                        onchange:move |e|filter.write().radius_km=e.value().parse::<f64>().ok().filter(|km|*km>0.0),
-                        for km in ["1","3","5","10","25"] { option { value:km, selected:rules.radius_km.map(|v|format!("{v}")).as_deref()==Some(km), "{km} km" } }
-                        option { value:"0", selected:rules.radius_km.is_none(), "Todos" }
-                    } }
+                    input {
+                        class:"map-search",
+                        r#type:"search",
+                        placeholder:"Buscar nombre, giro o municipio…",
+                        value:"{search}",
+                        oninput:move |e| search.set(e.value()),
+                    }
+                    div { class:"map-radius-row",
+                        span { class:"muted small", "Radio:" }
+                        div { class:"map-radius-pills", role:"group", aria_label:"Radio de búsqueda",
+                            for km in [1.0f64, 3.0, 5.0, 10.0, 25.0] {
+                                button {
+                                    r#type:"button",
+                                    class:if rules.radius_km == Some(km) { "map-pill active" } else { "map-pill" },
+                                    disabled:user.is_none(),
+                                    onclick:move |_|{
+                                        filter.write().radius_km = Some(km);
+                                        if let Some((lat, lon)) = user {
+                                            let v = view.peek().centered(lat, lon);
+                                            view.set(Viewport { zoom: v.zoom_for_radius(lat, km), ..v });
+                                        }
+                                    },
+                                    "{km:.0} km"
+                                }
+                            }
+                            button {
+                                r#type:"button",
+                                class:if rules.radius_km.is_none() { "map-pill active" } else { "map-pill" },
+                                disabled:user.is_none(),
+                                onclick:move |_| filter.write().radius_km = None,
+                                "Todos"
+                            }
+                        }
+                    }
                     label { class:"check-label", input { r#type:"checkbox", checked:rules.reachable, onchange:move |e|filter.write().reachable=e.checked() } "Con WhatsApp o teléfono" }
                     label { class:"check-label", input { r#type:"checkbox", checked:rules.without_site, onchange:move |e|filter.write().without_site=e.checked() } "Sin sitio web declarado" }
-                    label { "Encaje mínimo " select { onchange:move |e|filter.write().min_fit=e.value().parse().unwrap_or(0),
+                    label { class:"map-fit-row", span { "Encaje mínimo" } select { onchange:move |e|filter.write().min_fit=e.value().parse().unwrap_or(0),
                         option { value:"0", "Cualquiera" } option { value:"{maps::MEDIUM_FIT}", "Medio o alto" } option { value:"{maps::HIGH_FIT}", "Sólo alto" }
                     } }
-                    if user.is_none() { p { class:"muted small", "Marca tu ubicación para ordenar por distancia." } }
+                    if user.is_none() { p { class:"muted small", "Marca tu ubicación para activar el radio y ordenar por distancia." } }
                 }
                 div { class:"map-list",
                     for (index,km) in near.iter().take(MAX_LISTED).copied() { {
-                        let b=&businesses[index];
+                        let b=&visible[index];
                         let (id,lat,lon)=(b.id.clone(),b.lat,b.lon);
                         rsx! { button { key:"{b.id}", class:if chosen==Some(index){"queue-item selected"}else{"queue-item"},
                             onclick:move |_|{selected.set(id.clone());let v=view.peek().centered(lat,lon);view.set(Viewport{zoom:v.zoom.max(16),..v});},
@@ -184,25 +316,33 @@ fn BusinessCard(
     let ui = use_context::<UiState>();
     let b = business;
     let whatsapp = contacts::whatsapp_url(&b.whatsapp, "");
+    let phone_display = format_mx_phone(&b.phone);
+    let phone_copy = phone_display.clone();
     let call = (!b.phone.is_empty()).then(|| format!("tel:+52{}", b.phone));
     let directions = directions_url(&b);
+    let gmaps = google_maps_url(&b);
     let record = b.clone();
     rsx! { div { class:"map-card",
         h3 { "{b.name}" }
         p { "{b.giro}" }
         p { class:"muted", "{b.address}" }
         p { class:"muted", "{b.municipio}, {b.entidad}" }
+        if !phone_display.is_empty() {
+            p { strong { "Tel: {phone_display}" } }
+        }
         p { i { class:"map-dot {FitLevel::of(b.fit).id()}" } "{FitLevel::of(b.fit).label()} · {b.fit}" if let Some(km)=km { " · a {distance(km)} en línea recta" } }
         div { class:"action-row",
-            if !whatsapp.is_empty() { button { class:"button secondary compact", onclick:move |_|open(&whatsapp,ui), "Abrir WhatsApp" } }
+            if !whatsapp.is_empty() { button { class:"button primary compact", onclick:move |_|open(&whatsapp,ui), "WhatsApp" } }
+            if !phone_copy.is_empty() { button { class:"button secondary compact", onclick:move |_|copied(&phone_copy,ui), "Copiar tel." } }
             if let Some(link)=call { button { class:"button secondary compact", onclick:move |_|open(&link,ui), "Llamar" } }
-            button { class:"button primary compact", onclick:move |_|{
+            button { class:"button secondary compact", onclick:move |_|open(&gmaps,ui), "Google Maps ↗" }
+            button { class:"button secondary compact", onclick:move |_|open(&directions,ui), "Cómo llegar" }
+            button { class:"button secondary compact", onclick:move |_|{
                 let mut ui=ui;
                 ui.query.set(Query{profile,view:View::All,search:record.name.clone(),municipio:record.municipio.clone(),entidad:record.entidad.clone(),size:60,..Default::default()});
                 ui.selected.set(record.id.clone());
                 ui.screen.set(Screen::Base);
             }, "Ver ficha" }
-            button { class:"button secondary compact", onclick:move |_|open(&directions,ui), "Cómo llegar" }
             button { class:"link-button small", onclick:move |_|on_close.call(()), "Cerrar" }
         }
     } }

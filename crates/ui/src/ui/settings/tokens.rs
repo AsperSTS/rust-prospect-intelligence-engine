@@ -180,14 +180,39 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
                         }
                     }
                     div { class: "st-block",
-                        strong { "Tu información es tuya" }
+                        strong { "100% local y sin telemetría" }
                         p { class: "muted small",
-                            "La base, tus notas y tus tokens se guardan sólo en este equipo. La app únicamente consulta las fuentes oficiales cuando tú lo pides."
+                            "La base, tus notas y tus tokens se guardan sólo en este equipo. El autor no recopila telemetría ni tiene acceso a tus datos; la app únicamente consulta las fuentes oficiales cuando tú lo pides."
                         }
-                        button {
-                            class: "link-button small",
-                            onclick: move |_| pane.set(1),
-                            "Ver el estado de tu base →"
+                        p { class: "muted small",
+                            "Fuente: INEGI, API del DENUE. Los puntajes, filtros y análisis comerciales son propios de esta aplicación y no cuentan con aval del INEGI."
+                        }
+                        div { class: "st-actions",
+                            button {
+                                class: "link-button small",
+                                onclick: move |_| {
+                                    let mut u = ui;
+                                    if let Err(e) = crate::ui::open_link("https://www.inegi.org.mx/servicios/api_denue.html") {
+                                        u.toast.set(e);
+                                    }
+                                },
+                                "API del DENUE (INEGI) ↗"
+                            }
+                            button {
+                                class: "link-button small",
+                                onclick: move |_| {
+                                    let mut u = ui;
+                                    if let Err(e) = crate::ui::open_link("https://github.com/AsperSTS/rust-prospect-intelligence-engine/blob/main/PRIVACY.md") {
+                                        u.toast.set(e);
+                                    }
+                                },
+                                "Política de privacidad ↗"
+                            }
+                            button {
+                                class: "link-button small",
+                                onclick: move |_| pane.set(1),
+                                "Ver el estado de tu base →"
+                            }
                         }
                     }
                 }

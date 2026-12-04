@@ -93,4 +93,8 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 [advisories]
 ignore = [
   { id = "RUSTSEC-2024-0436", reason = "paste 1.0.15 is an archived compile-time macro dependency of Dioxus Desktop image decoders. No vulnerability is alleged in this advisory; version remains locked. Review replacement in the post-migration dependency audit; do not add it as a direct application dependency." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained notice only; no security vulnerability is alleged. Migration to jiff/time is tracked separately." },
+  { id = "RUSTSEC-2026-0594", reason = "cookie 0.18.2 only affects Unix processes calling fork() with private AES-GCM cookies; this desktop app never calls fork() or uses private cookies." },
+  { id = "RUSTSEC-2026-0592", reason = "url 2.5.8 stack overflow requires calling Url::origin() on deeply nested blob: URLs; this app never calls Url::origin() on untrusted blob: URLs." },
+  { id = "RUSTSEC-2026-0548", reason = "zip 9.0.0 mismatch affects ZipStreamReader; this app only opens user-selected local backups via ZipArchive (central directory), never ZipStreamReader." },
 ]

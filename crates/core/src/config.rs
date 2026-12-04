@@ -226,21 +226,55 @@ pub struct Settings {
     /// "Mi ubicación", marked by hand on the map; both set or both empty.
     pub user_lat: Option<f64>,
     pub user_lon: Option<f64>,
+    /// ICP maturity preference: any | new (<24m) | established (>=60m).
+    pub offer_maturity: String,
+    /// ICP digital presence preference: any | without_web | with_web.
+    pub offer_web: String,
+    /// ICP primary outreach channel: any | phone | email | visit.
+    pub offer_channel: String,
+    /// ICP corporate structure preference: any | independent | chain.
+    pub offer_structure: String,
+    /// Spatial gravity half-life radius (km) when user_lat/user_lon are configured.
+    pub offer_radius_km: f64,
 }
+pub const OFFER_MATURITY_OPTIONS: &[(&str, &str)] = &[
+    ("any", "No importa"),
+    ("new", "Negocios nuevos (menos de 2 años)"),
+    ("established", "Negocios con experiencia (5 años o más)"),
+];
+pub const OFFER_WEB_OPTIONS: &[(&str, &str)] = &[
+    ("any", "No importa"),
+    ("without_web", "No tiene página web"),
+    ("with_web", "Sí tiene página web"),
+];
+pub const OFFER_CHANNEL_OPTIONS: &[(&str, &str)] = &[
+    ("any", "Por cualquier medio"),
+    ("phone", "Por teléfono o WhatsApp"),
+    ("email", "Por correo electrónico"),
+    ("visit", "En persona (visita)"),
+];
+pub const OFFER_STRUCTURE_OPTIONS: &[(&str, &str)] = &[
+    ("any", "Cualquiera"),
+    ("independent", "Negocio independiente (1 sucursal)"),
+    ("chain", "Cadena o grupo (2 o más sucursales)"),
+];
 pub const OFFER_SIGNAL_PACKS: &[(&str, &str)] = &[
     (
+        "ninguno",
+        "General — cualquier giro (prioriza giro, tamaño, zona y antigüedad)",
+    ),
+    (
         "digital",
-        "Presencia digital (vendes webs, marketing o redes)",
+        "Presencia digital (prioriza negocios sin web o con presencia digital débil)",
     ),
     (
         "ventas",
-        "Ventas y atención (vendes software, CRM, cobranza)",
+        "Captación y clientes (prioriza negocios con teléfono/WhatsApp y actividad comercial)",
     ),
     (
         "operacion",
-        "Operación (vendes a industria, logística, producción)",
+        "Operación e industria (prioriza empresas establecidas, talleres y logística)",
     ),
-    ("ninguno", "Ninguno (sólo giro, tamaño, zona y antigüedad)"),
 ];
 impl Default for Settings {
     fn default() -> Self {
@@ -276,6 +310,11 @@ impl Default for Settings {
             setup_done: false,
             user_lat: None,
             user_lon: None,
+            offer_maturity: "any".into(),
+            offer_web: "any".into(),
+            offer_channel: "any".into(),
+            offer_structure: "any".into(),
+            offer_radius_km: 10.0,
         }
     }
 }
@@ -462,6 +501,20 @@ impl Settings {
             || !OFFER_SIGNAL_PACKS
                 .iter()
                 .any(|(id, _)| *id == self.offer_signals)
+            || !OFFER_MATURITY_OPTIONS
+                .iter()
+                .any(|(id, _)| *id == self.offer_maturity)
+            || !OFFER_WEB_OPTIONS
+                .iter()
+                .any(|(id, _)| *id == self.offer_web)
+            || !OFFER_CHANNEL_OPTIONS
+                .iter()
+                .any(|(id, _)| *id == self.offer_channel)
+            || !OFFER_STRUCTURE_OPTIONS
+                .iter()
+                .any(|(id, _)| *id == self.offer_structure)
+            || !self.offer_radius_km.is_finite()
+            || (self.offer_radius_km != 0.0 && !(1.0..=500.0).contains(&self.offer_radius_km))
             || !(0..=100).contains(&self.fit_threshold)
         {
             return Err(invalid("Datos de Mi oferta inválidos"));

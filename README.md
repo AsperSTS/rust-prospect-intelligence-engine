@@ -81,6 +81,69 @@ Datos y respaldos: `~/Library/Application Support/Prospect Intelligence/`.
 
 **Respaldo portátil:** en Ajustes → Tokens y fuentes, «Crear respaldo» guarda un `.zip` con base, plantillas, ajustes y tokens (guárdalo en privado). En una instalación nueva, la primera pantalla permite «Cargar respaldo».
 
+## Modelo de Inteligencia Comercial y Cálculos
+
+Todos los puntajes e indicadores se calculan **100% en local** sobre los registros oficiales del INEGI (API del DENUE) y tu calibración ICP, sin cajas negras ni cifras inventadas.
+
+### 1. Índice de Afinidad ICP (MCDA · 0 a 100 puntos)
+
+Se utiliza un **Análisis de Decisión Multicriterio (MCDA — suma ponderada normalizada)** en `crates/core/src/rules.rs` (`offer_fit`) cuyos pesos suman exactamente **100 puntos**:
+
+```mermaid
+flowchart LR
+    DENUE["Registro DENUE + Calibración ICP"] --> G["Giro SCIAN (22)"]
+    DENUE --> E["Escala / Personal (16)"]
+    DENUE --> W["Presencia digital (16)"]
+    DENUE --> C["Canal directo (14)"]
+    DENUE --> M["Madurez empresarial (12)"]
+    DENUE --> P["Proximidad gravitacional (12)"]
+    DENUE --> S["Estructura corporativa (8)"]
+    G & E & W & C & M & P & S --> SUM["Índice de Afinidad (0–100)"]
+    SUM -->|"≥ 70"| HIGH["Verde · Prioritario"]
+    SUM -->|"40–69"| MED["Ámbar · Viable"]
+    SUM -->|"< 40"| LOW["Gris · Baja afinidad"]
+```
+
+| Dimensión | Peso máximo | Criterio matemático |
+| :--- | :---: | :--- |
+| **Giro SCIAN** | **22** | Rama/clase exacta `22`; mismo sector 2 dígitos `10`; fuera de segmento `0` (tope global de `45` pts si el giro no pertenece al segmento elegido). |
+| **Escala / personal** | **16** | Estrato seleccionado `16`; estrato adyacente (`±1`) `8`; resto `0`. |
+| **Presencia digital** | **16** | Calibrable en ICP: `Sin sitio web` (prioriza brecha digital), `Con sitio web` (prioriza HTTPS/HTTP activo) o `Indistinto` (evalúa señales del sector). |
+| **Disponibilidad de canal** | **14** | Calibrable en ICP: `Teléfono/WhatsApp`, `Correo`, `Visita presencial` (coordenadas + dirección) o `Cualquier canal` (`14` ambos, `9` uno, `0` ninguno). |
+| **Madurez empresarial** | **12** | Calcula meses desde `fecha_alta`: `Recientes` (`≤24m → 12`), `Consolidadas` (`≥60m → 12`) o `Indistinto`. |
+| **Proximidad territorial** | **12** | Si hay ubicación base, usa decaimiento gravitacional continuo; sin ubicación base, coincidencia de municipio prioritario (`12` sí, `6` general, `0` fuera). |
+| **Estructura corporativa** | **8** | Agrupación automática multi-sucursal (`possible_chain_count`): `Cadenas` (`3+ → 8`), `Independientes` (`1 → 8`) o `Indistinto`. |
+| **Total** | **100** | Suma exacta, acotada en `[0, 100]` y desglosada elemento por elemento en la ficha del establecimiento. |
+
+### 2. Decaimiento Espacial Gravitacional (Reilly / Huff)
+
+Cuando marcas tu ubicación base, la cercanía no se corta de golpe: se pondera mediante decaimiento inverso al cuadrado sobre la distancia geodésica **Haversine** ($d$, en km) respecto a tu radio de referencia $D_0 \in [1, 500]\text{ km}$:
+
+$$s_{\text{geo}}(d) = \frac{1}{1 + \left(\frac{d}{D_0}\right)^2}, \qquad \text{Puntos} = \operatorname{round}\!\bigl(12 \cdot s_{\text{geo}}(d)\bigr)$$
+
+| Distancia $d$ | Factor $s_{\text{geo}}(d)$ | Puntos (de 12) |
+| :---: | :---: | :---: |
+| $0\text{ km}$ | `1.00` (100%) | **12** |
+| $D_0$ (ej. 10 km) | `0.50` (50%) | **6** |
+| $2 \cdot D_0$ (ej. 20 km) | `0.20` (20%) | **2** |
+
+### 3. Radar Territorial y Cociente de Localización (LQ)
+
+En la pestaña **Mapa → Radar territorial** (`crates/core/src/intelligence.rs`) se calculan indicadores clásicos de economía regional sobre tu base local:
+
+- **Cociente de Localización (Isard / Hoover):** mide si un municipio concentra más establecimientos prioritarios ($\text{Fit} \ge 70$) que el promedio de tu región:
+  $$LQ_m = \frac{p_m / N_m}{P / N}$$
+  - $LQ \ge 1.20$: **Clúster prioritario** (concentración superior al promedio).
+  - $0.80 \le LQ < 1.20$: **Concentración media**.
+  - $LQ < 0.80$: **Baja concentración**.
+- **Brecha digital:** porcentaje de establecimientos sin sitio web declarado.
+- **Contactabilidad directa:** porcentaje con teléfono, WhatsApp o correo disponible.
+
+## Privacidad y fuentes
+
+- **100% local y sin telemetría:** consulta [PRIVACY.md](PRIVACY.md). El autor no recibe, almacena ni tiene acceso a tus tokens, búsquedas ni notas.
+- **Fuente oficial:** INEGI, API del DENUE (https://www.inegi.org.mx/servicios/api_denue.html), bajo los Términos de Libre Uso de la Información del INEGI. Los puntajes, filtros y análisis son propios de esta aplicación y no cuentan con aval del INEGI.
+
 ## Para desarrolladores
 
 Workspace en **Rust** + **Dioxus** + **SQLite** (`rusqlite`):

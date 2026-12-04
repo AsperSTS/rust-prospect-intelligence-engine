@@ -20,6 +20,42 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
     let profile = Profile::parse(&ui.settings.read().profile).unwrap_or_default();
     let mut update_modal = use_signal(|| false);
     let mut history = use_signal(|| false);
+    let mut quantify_req = use_signal(|| 0u32);
+    let q_paths = db.paths.clone();
+    let q_settings = ui.settings.read().clone();
+    let quantify = use_resource(move || {
+        let count_req = *quantify_req.read();
+        let paths = q_paths.clone();
+        let settings = q_settings.clone();
+        async move {
+            if count_req == 0 {
+                return None;
+            }
+            let token = paths.secrets().ok().map(|s| s.denue).unwrap_or_default();
+            if token.trim().is_empty() {
+                return Some(Err(
+                    "Configura tu token DENUE para consultar el total.".to_owned()
+                ));
+            }
+            let client = match prospect_core::sources::GovernmentClient::new() {
+                Ok(c) => c,
+                Err(e) => return Some(Err(e.to_string())),
+            };
+            let control = prospect_core::jobs::JobControl::new("Cuantificar");
+            Some(
+                client
+                    .quantify_selection(
+                        &token,
+                        &settings.entities,
+                        &settings.offer_giros,
+                        &settings.estratos,
+                        &control,
+                    )
+                    .await
+                    .map_err(|e| e.to_string()),
+            )
+        }
+    });
     let mut filter = use_signal(String::new);
 
     let data_db = db.clone();
@@ -278,6 +314,16 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                         {svg_backup_shield()}
                                         span { "Crear respaldo" }
                                     }
+                                    button {
+                                        class: "button secondary",
+                                        disabled: !d.denue_configured || (*quantify_req.read() > 0 && quantify.read().is_none()),
+                                        onclick: move |_| quantify_req += 1,
+                                        if *quantify_req.read() > 0 && quantify.read().is_none() {
+                                            "Consultando INEGI…"
+                                        } else {
+                                            "Contar en INEGI"
+                                        }
+                                    }
                                     if !d.denue_configured {
                                         span { class: "st-inline-notice",
                                             "Falta tu token DENUE para descargar."
@@ -288,6 +334,19 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                             }
                                         }
                                     }
+                                }
+                                match quantify.read().as_ref() {
+                                    Some(Some(Ok(total))) => rsx! {
+                                        p { class: "muted small", role: "status",
+                                            "Hay {number(*total as usize)} establecimientos en INEGI para tu selección actual."
+                                        }
+                                    },
+                                    Some(Some(Err(err))) => rsx! {
+                                        p { class: "st-inline-notice", role: "alert",
+                                            "No se pudo consultar INEGI: {err}"
+                                        }
+                                    },
+                                    _ => rsx! {},
                                 }
                                 if showing_history && saved.advanced_mode {
                                     div { class: "st-scroll st-history",

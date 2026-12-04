@@ -716,7 +716,7 @@ pub fn analyze(
     )
 }
 /// The end user's targeting rules from Ajustes → Mi oferta.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Offer {
     pub text: String,
     pub giros: Vec<String>,
@@ -724,6 +724,30 @@ pub struct Offer {
     pub sizes: Vec<String>,
     pub signals: String,
     pub threshold: i64,
+    pub maturity: String,
+    pub web: String,
+    pub channel: String,
+    pub structure: String,
+    pub user_location: Option<(f64, f64)>,
+    pub radius_km: f64,
+}
+impl Default for Offer {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            giros: Vec::new(),
+            municipios: Vec::new(),
+            sizes: Vec::new(),
+            signals: "ninguno".into(),
+            threshold: 40,
+            maturity: "any".into(),
+            web: "any".into(),
+            channel: "any".into(),
+            structure: "any".into(),
+            user_location: None,
+            radius_km: 10.0,
+        }
+    }
 }
 impl Offer {
     pub fn from_settings(s: &crate::Settings) -> Self {
@@ -734,6 +758,12 @@ impl Offer {
             sizes: s.estratos.clone(),
             signals: s.offer_signals.clone(),
             threshold: s.fit_threshold,
+            maturity: s.offer_maturity.clone(),
+            web: s.offer_web.clone(),
+            channel: s.offer_channel.clone(),
+            structure: s.offer_structure.clone(),
+            user_location: s.user_location(),
+            radius_km: s.offer_radius_km,
         }
     }
     fn threshold(&self) -> i64 {
@@ -743,6 +773,19 @@ impl Offer {
             self.threshold
         }
     }
+}
+/// Inverse-square spatial gravity decay (Reilly/Huff): `1 / (1 + (d / d0)^2)` in `(0, 1]`.
+pub fn gravity_decay(distance_km: f64, reference_km: f64) -> f64 {
+    if !distance_km.is_finite() || distance_km < 0.0 {
+        return 0.0;
+    }
+    let d0 = if reference_km.is_finite() {
+        reference_km.clamp(1.0, 500.0)
+    } else {
+        10.0
+    };
+    let ratio = distance_km / d0;
+    1.0 / (1.0 + ratio * ratio)
 }
 /// DENUE stratum label ("0 a 5 personas") → stratum code "1".."7".
 pub fn stratum_code(label: &str) -> Option<u8> {
@@ -785,10 +828,11 @@ const SALES_SIGNALS: &[&str] = &[
     "proyectos",
     "servicio_tecnico",
 ];
-/// Generic fit for any offer: giro 35 · tamaño 25 · zona 10 · señales 20 · negocio nuevo 10.
+/// MCDA ICP affinity (0–100): giro 22 · tamaño 16 · presencia digital 16 · canal 14 · madurez 12 · proximidad 12 · estructura 8.
 pub fn offer_fit(
     p: &Prospect,
     types: &[String],
+    group: &Group,
     offer: &Offer,
     today: NaiveDate,
 ) -> (i64, Vec<ScoreItem>, Option<String>) {
@@ -800,17 +844,17 @@ pub fn offer_fit(
         .max_by_key(|g| g.len())
         .cloned();
     let (giro_pts, giro_note) = if offer.giros.is_empty() {
-        (20, "sin giros elegidos".to_owned())
+        (11, "sin giros configurados".to_owned())
     } else if let Some(code) = &matched {
-        (35, format!("giro elegido: {}", crate::catalog::name(code)))
+        (22, format!("giro objetivo: {}", crate::catalog::name(code)))
     } else if offer
         .giros
         .iter()
         .any(|g| clase.get(..2).is_some_and(|s| g.starts_with(s)))
     {
-        (15, "mismo sector que tus giros".to_owned())
+        (10, "mismo sector".to_owned())
     } else {
-        (0, "fuera de tus giros".to_owned())
+        (0, "fuera de segmento objetivo".to_owned())
     };
     let size = stratum_code(&p.estrato);
     let wanted = offer
@@ -819,136 +863,217 @@ pub fn offer_fit(
         .filter_map(|s| s.parse::<u8>().ok())
         .collect::<Vec<_>>();
     let size_pts = match size {
-        _ if wanted.is_empty() => 25,
-        Some(c) if wanted.contains(&c) => 25,
-        Some(c) if wanted.iter().any(|w| w.abs_diff(c) == 1) => 12,
+        _ if wanted.is_empty() => 16,
+        Some(c) if wanted.contains(&c) => 16,
+        Some(c) if wanted.iter().any(|w| w.abs_diff(c) == 1) => 8,
         _ => 0,
     };
-    let zone_pts = if offer.municipios.is_empty()
-        || offer
-            .municipios
-            .iter()
-            .any(|m| crate::catalog::fold(m.trim()) == crate::catalog::fold(p.municipio.trim()))
-    {
-        10
-    } else {
-        0
-    };
+    let site = p.sitio.trim().to_lowercase();
     let distinct = types.iter().collect::<HashSet<_>>();
-    let (signal_pts, signal_max, signal_note) = match offer.signals.as_str() {
-        "ninguno" => (0, 0, "sin paquete de señales".to_owned()),
-        "ventas" => {
-            let hits = SALES_SIGNALS
-                .iter()
-                .filter(|s| distinct.iter().any(|t| t.as_str() == **s))
-                .map(|s| signal_label(s))
-                .collect::<Vec<_>>();
-            (
-                (5 * hits.len() as i64).min(20),
-                20,
-                if hits.is_empty() {
-                    "ninguna".into()
-                } else {
-                    hits.join(", ")
-                },
-            )
-        }
-        "operacion" => {
-            let rel = related(types)
-                .into_iter()
-                .collect::<std::collections::BTreeSet<_>>();
-            (
-                (5 * rel.len() as i64).min(20),
-                20,
-                if rel.is_empty() {
-                    "ninguna".into()
-                } else {
-                    rel.iter()
-                        .map(|t| signal_label(t))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                },
-            )
-        }
-        _ => {
-            let site = p.sitio.trim().to_lowercase();
+    let (signal_pts, signal_note) = match offer.web.as_str() {
+        "without_web" => {
             if site.is_empty() {
-                (20, 20, "sin sitio web declarado".to_owned())
+                (16, "sin sitio web declarado (brecha digital)".to_owned())
+            } else if !site.starts_with("https://") {
+                (10, "sitio sin HTTPS".to_owned())
             } else {
-                let mut pts = 0;
-                let mut notes = Vec::new();
-                if !site.starts_with("https://") {
-                    pts += 10;
-                    notes.push("sitio sin HTTPS");
-                }
-                if p.whatsapp.trim().is_empty() {
-                    pts += 5;
-                    notes.push("sin WhatsApp en su sitio");
-                }
-                if p.correo_web.trim().is_empty() {
-                    pts += 5;
-                    notes.push("sin correo en su sitio");
-                }
+                (2, "ya cuenta con sitio HTTPS".to_owned())
+            }
+        }
+        "with_web" => {
+            if site.starts_with("https://") {
+                (16, "sitio web activo con HTTPS".to_owned())
+            } else if !site.is_empty() {
+                (12, "sitio web declarado (HTTP)".to_owned())
+            } else {
+                (2, "sin sitio web declarado".to_owned())
+            }
+        }
+        _ => match offer.signals.as_str() {
+            "ninguno" => (8, "criterio digital neutral".to_owned()),
+            "ventas" => {
+                let hits = SALES_SIGNALS
+                    .iter()
+                    .filter(|s| distinct.iter().any(|t| t.as_str() == **s))
+                    .map(|s| signal_label(s))
+                    .collect::<Vec<_>>();
                 (
-                    pts,
-                    20,
-                    if notes.is_empty() {
-                        "sitio completo".into()
+                    (4 * hits.len() as i64).min(16),
+                    if hits.is_empty() {
+                        "sin señales comerciales detectadas".into()
                     } else {
-                        notes.join(", ")
+                        hits.join(", ")
                     },
                 )
             }
+            "operacion" => {
+                let rel = related(types)
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>();
+                (
+                    (4 * rel.len() as i64).min(16),
+                    if rel.is_empty() {
+                        "sin señales operativas detectadas".into()
+                    } else {
+                        rel.iter()
+                            .map(|t| signal_label(t))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    },
+                )
+            }
+            _ => {
+                if site.is_empty() {
+                    (16, "sin sitio web declarado".to_owned())
+                } else {
+                    let mut pts = 0;
+                    let mut notes = Vec::new();
+                    if !site.starts_with("https://") {
+                        pts += 8;
+                        notes.push("sitio sin HTTPS");
+                    }
+                    if p.whatsapp.trim().is_empty() {
+                        pts += 4;
+                        notes.push("sin WhatsApp en sitio");
+                    }
+                    if p.correo_web.trim().is_empty() {
+                        pts += 4;
+                        notes.push("sin correo en sitio");
+                    }
+                    (
+                        pts,
+                        if notes.is_empty() {
+                            "sitio completo".into()
+                        } else {
+                            notes.join(", ")
+                        },
+                    )
+                }
+            }
+        },
+    };
+    let has_phone = !p.telefono.trim().is_empty() || !p.whatsapp.trim().is_empty();
+    let has_email = !p.correo.trim().is_empty() || !p.correo_web.trim().is_empty();
+    let coords = p
+        .latitud
+        .zip(p.longitud)
+        .filter(|(la, lo)| la.is_finite() && lo.is_finite() && (*la != 0.0 || *lo != 0.0));
+    let (channel_pts, channel_note) = match offer.channel.as_str() {
+        "phone" => {
+            if has_phone {
+                (14, "teléfono / WhatsApp disponible".to_owned())
+            } else if has_email {
+                (5, "sólo correo disponible".to_owned())
+            } else {
+                (0, "sin canal directo".to_owned())
+            }
         }
+        "email" => {
+            if has_email {
+                (14, "correo electrónico disponible".to_owned())
+            } else if has_phone {
+                (5, "sólo teléfono disponible".to_owned())
+            } else {
+                (0, "sin canal directo".to_owned())
+            }
+        }
+        "visit" => {
+            if coords.is_some() && !p.direccion.trim().is_empty() {
+                (14, "ubicación y dirección verificables".to_owned())
+            } else if coords.is_some() {
+                (10, "coordenadas disponibles".to_owned())
+            } else {
+                (0, "sin coordenadas registradas".to_owned())
+            }
+        }
+        _ => match (has_phone, has_email) {
+            (true, true) => (14, "teléfono y correo disponibles".to_owned()),
+            (true, false) => (9, "teléfono disponible".to_owned()),
+            (false, true) => (9, "correo disponible".to_owned()),
+            (false, false) => (0, "sin canal directo".to_owned()),
+        },
     };
     let age = months_since(&p.fecha_alta, today);
-    let new_pts = match age {
-        Some(m) if m <= 24 => 10,
-        Some(m) if m <= 48 => 5,
-        _ => 0,
+    let (age_pts, age_note) = match offer.maturity.as_str() {
+        "new" => match age {
+            Some(m) if m <= 24 => (12, format!("apertura reciente ({m} meses)")),
+            Some(m) if m <= 48 => (6, format!("antigüedad media ({m} meses)")),
+            Some(m) => (2, format!("consolidado ({} años)", m / 12)),
+            None => (4, "sin fecha de alta".to_owned()),
+        },
+        "established" => match age {
+            Some(m) if m >= 60 => (12, format!("consolidado ({} años)", m / 12)),
+            Some(m) if m >= 24 => (7, format!("en consolidación ({} años)", m / 12)),
+            Some(m) => (2, format!("apertura reciente ({m} meses)")),
+            None => (4, "sin fecha de alta".to_owned()),
+        },
+        _ => match age {
+            Some(m) if m <= 24 => (10, format!("apertura reciente ({m} meses)")),
+            Some(m) => (8, format!("operando ({} años)", m / 12)),
+            None => (5, "sin fecha de alta".to_owned()),
+        },
     };
-    let items = vec![
-        item("giro", "Giro", giro_pts, 35, giro_note),
-        item("estrato", "Tamaño", size_pts, 25, &p.estrato),
-        item(
-            "zona",
-            "Zona",
-            zone_pts,
-            10,
-            if offer.municipios.is_empty() {
-                "todas las zonas"
+    let branches = group.possible_chain_count.max(1);
+    let (struct_pts, struct_note) = match offer.structure.as_str() {
+        "chain" => match branches {
+            3.. => (8, format!("grupo multi-sucursal ({branches} unidades)")),
+            2 => (6, "cadena de 2 sucursales".to_owned()),
+            _ => (2, "unidad independiente".to_owned()),
+        },
+        "independent" => match branches {
+            1 => (8, "establecimiento independiente".to_owned()),
+            2 => (4, "2 sucursales detectadas".to_owned()),
+            _ => (1, format!("cadena ({branches} unidades)")),
+        },
+        _ => {
+            if branches >= 2 {
+                (7, format!("grupo multi-sucursal ({branches} unidades)"))
             } else {
-                &p.municipio
-            },
-        ),
+                (4, "unidad independiente".to_owned())
+            }
+        }
+    };
+    let (zone_pts, zone_note) = if let (Some(origin), Some(dest)) = (offer.user_location, coords)
+        && offer.radius_km > 0.0
+    {
+        let d = crate::maps::haversine_km(origin, dest);
+        let decay = gravity_decay(d, offer.radius_km);
+        let pts = (12.0 * decay).round().clamp(0.0, 12.0) as i64;
+        (pts, format!("a {d:.1} km de tu ubicación"))
+    } else if offer.municipios.is_empty() {
+        (6, "todas las zonas".to_owned())
+    } else if offer
+        .municipios
+        .iter()
+        .any(|m| crate::catalog::fold(m.trim()) == crate::catalog::fold(p.municipio.trim()))
+    {
+        (12, p.municipio.clone())
+    } else {
+        (0, "fuera de tus municipios elegidos".to_owned())
+    };
+    let mut items = vec![
+        item("giro", "Giro", giro_pts, 22, giro_note),
+        item("estrato", "Tamaño del equipo", size_pts, 16, &p.estrato),
         item(
             "senales",
-            "Señales del sitio",
+            "Página web y señales",
             signal_pts,
-            signal_max,
+            16,
             signal_note,
         ),
-        item(
-            "antiguedad",
-            "Negocio nuevo",
-            new_pts,
-            10,
-            if p.fecha_alta.trim().is_empty() {
-                "sin fecha de alta"
-            } else {
-                &p.fecha_alta
-            },
-        ),
+        item("canal", "Medios de contacto", channel_pts, 14, channel_note),
+        item("antiguedad", "Antigüedad", age_pts, 12, age_note),
+        item("zona", "Cercanía", zone_pts, 12, zone_note),
+        item("estructura", "Tipo de empresa", struct_pts, 8, struct_note),
     ];
-    let mut items = items;
     let raw: i64 = items.iter().map(|i| i.pts).sum();
     if !offer.giros.is_empty() && matched.is_none() && raw > 45 {
         items.push(item(
             "limite",
-            "Fuera de tus giros",
+            "Fuera de segmento objetivo",
             45 - raw,
             raw - 45,
-            "tope de 45 para giros que no elegiste",
+            "tope de 45 para giros fuera del segmento elegido",
         ));
     }
     (items.iter().map(|i| i.pts).sum(), items, matched)
@@ -976,7 +1101,7 @@ pub fn analyze_with(
         .collect::<Vec<_>>();
     let mut chosen_giro = false;
     let (fit, fit_items) = if profile == Profile::MiOferta {
-        let (fit, items, matched) = offer_fit(&row, &types, offer, today);
+        let (fit, items, matched) = offer_fit(&row, &types, &group, offer, today);
         if let Some(code) = matched {
             chosen_giro = true;
             g.display = crate::catalog::name(&code);

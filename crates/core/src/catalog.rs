@@ -215,6 +215,14 @@ pub const SECTORS: &[Sector] = &[
     sector("22", "Electricidad, agua y gas", &["22"]),
 ];
 
+/// Every top-level 2-digit sector code across all sectors (for "Select all" actions).
+pub fn all_sector_codes() -> Vec<&'static str> {
+    SECTORS
+        .iter()
+        .flat_map(|s| s.codes.iter().copied())
+        .collect()
+}
+
 /// Sector id ("31-33", "62"…) that a 2–6 digit code belongs to.
 pub fn sector_of(code: &str) -> Option<&'static Sector> {
     let two = code.get(..2)?;

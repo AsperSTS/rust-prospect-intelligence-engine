@@ -1,4 +1,5 @@
 use crate::{AppPaths, Db, Error, Profile, Prospect, Result, Settings, invalid, jobs::JobControl};
+use futures_util::stream::{self, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -222,6 +223,55 @@ impl GovernmentClient {
                     .or_else(|| v["Total"].as_str().and_then(|s| s.parse().ok()))
             })
             .sum())
+    }
+    /// Counts establishments across selected states, giros, and strata without inventing estimates.
+    pub async fn quantify_selection(
+        &self,
+        token: &str,
+        entities: &[String],
+        giros: &[String],
+        estratos: &[String],
+        control: &JobControl,
+    ) -> Result<u64> {
+        const MAX_QUANTIFY_CALLS: usize = 24;
+        if token.trim().is_empty() {
+            return Err(invalid("Falta DENUE_TOKEN"));
+        }
+        if entities.is_empty() || giros.is_empty() {
+            return Err(invalid(
+                "Elige al menos un estado y un giro para calcular el total.",
+            ));
+        }
+        let strata: Vec<&str> = if estratos.is_empty() || estratos.len() >= 7 {
+            vec!["0"]
+        } else {
+            estratos.iter().map(String::as_str).collect()
+        };
+        let mut pairs = Vec::with_capacity(entities.len() * giros.len() * strata.len());
+        for entity in entities {
+            for giro in giros {
+                for stratum in &strata {
+                    pairs.push((entity.as_str(), giro.as_str(), *stratum));
+                }
+            }
+        }
+        if pairs.len() > MAX_QUANTIFY_CALLS {
+            return Err(invalid(
+                "Demasiadas combinaciones para previsualizar en un paso; reduce estados, giros o tamaños.",
+            ));
+        }
+        let results: Vec<Result<u64>> = stream::iter(pairs)
+            .map(|(entity, giro, stratum)| async move {
+                self.quantify(token, entity, giro, stratum, control).await
+            })
+            .buffer_unordered(4)
+            .collect()
+            .await;
+        let mut total = 0u64;
+        for res in results {
+            total = total.saturating_add(res?);
+        }
+        Ok(total)
     }
     pub async fn banxico(&self, token: &str, control: &JobControl) -> Result<Vec<EconomicPoint>> {
         if token.is_empty() {
@@ -543,5 +593,29 @@ mod municipality_tests {
             ["Acajete", "Ángel", "Tehuacán"]
         );
         assert!(super::parse_municipalities(&serde_json::json!({})).is_err());
+    }
+    #[tokio::test]
+    async fn quantify_selection_rejects_empty_or_oversized_inputs() {
+        let client = super::GovernmentClient::new().unwrap();
+        let control = crate::jobs::JobControl::new("Cuantificar");
+        assert!(
+            client
+                .quantify_selection("", &["21".into()], &["31".into()], &[], &control)
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .quantify_selection("tok", &[], &["31".into()], &[], &control)
+                .await
+                .is_err()
+        );
+        let too_many_giros: Vec<String> = (1..=25).map(|i| format!("{i:02}")).collect();
+        assert!(
+            client
+                .quantify_selection("tok", &["21".into()], &too_many_giros, &[], &control)
+                .await
+                .is_err()
+        );
     }
 }

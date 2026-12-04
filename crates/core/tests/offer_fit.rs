@@ -40,6 +40,12 @@ fn offer() -> Offer {
         sizes: vec!["1".into(), "2".into()],
         signals: "digital".into(),
         threshold: 40,
+        maturity: "new".into(),
+        web: "without_web".into(),
+        channel: "phone".into(),
+        structure: "independent".into(),
+        user_location: None,
+        radius_km: 10.0,
     }
 }
 
@@ -50,8 +56,9 @@ fn analyze(p: &Prospect, o: &Offer) -> prospect_core::Analysis {
 #[test]
 fn chosen_small_dentist_scores_high_and_is_contactable() {
     let a = analyze(&dentist(), &offer());
-    // giro 35 + tamaño 25 + zona 10 + sin sitio 20 + negocio nuevo 10
+    // MCDA exact sum: giro 22 + estrato 16 + web 16 + canal 14 + madurez 12 + zona 12 + estructura 8 = 100
     assert_eq!(a.fit_score, 100);
+    assert_eq!(a.fit_breakdown.iter().map(|i| i.maximum).sum::<i64>(), 100);
     assert_eq!(a.giro, "Consultorios dentales");
     assert_ne!(a.action.action, "skip", "{:?}", a.action);
     assert!(a.hypothesis_text.contains("páginas web para consultorios"));
@@ -87,21 +94,53 @@ fn size_neighbour_and_zone_rules() {
             .map(|i| i.pts)
             .unwrap()
     };
-    assert_eq!(pts("estrato"), 12);
+    assert_eq!(pts("estrato"), 8);
     assert_eq!(pts("zona"), 0);
 }
 
 #[test]
 fn digital_pack_rewards_missing_web_basics() {
+    let mut o = offer();
+    o.web = "any".into();
     let mut p = dentist();
     p.sitio = "https://dental.mx".into();
     p.whatsapp = "2221234567".into();
     p.correo_web = "hola@dental.mx".into();
-    let complete = analyze(&p, &offer());
+    let complete = analyze(&p, &o);
     p.sitio = "http://dental.mx".into();
     p.whatsapp.clear();
-    let weak = analyze(&p, &offer());
-    assert_eq!(weak.fit_score - complete.fit_score, 15);
+    let weak = analyze(&p, &o);
+    assert_eq!(weak.fit_score - complete.fit_score, 12);
+}
+
+#[test]
+fn gravity_decay_and_icp_dimensions_discriminate_leads() {
+    assert!((rules::gravity_decay(0.0, 10.0) - 1.0).abs() < 1e-9);
+    assert!((rules::gravity_decay(10.0, 10.0) - 0.5).abs() < 1e-9);
+    assert!((rules::gravity_decay(20.0, 10.0) - 0.2).abs() < 1e-9);
+
+    let mut o = offer();
+    o.user_location = Some((19.0433, -98.2019));
+    o.radius_km = 5.0;
+    let mut near = dentist();
+    near.latitud = Some(19.0433);
+    near.longitud = Some(-98.2019);
+    let mut far = dentist();
+    far.latitud = Some(19.4326);
+    far.longitud = Some(-99.1332);
+    assert!(analyze(&near, &o).fit_score > analyze(&far, &o).fit_score);
+
+    // Multi-branch chain vs independent preference
+    o.structure = "chain".into();
+    let chain = Group {
+        group_key: "dental".into(),
+        possible_chain: 1,
+        possible_chain_count: 4,
+        group_reason: "razon_social".into(),
+    };
+    let s_chain = rules::analyze_with(&near, &[], chain, false, today(), Profile::MiOferta, &o);
+    let s_single = analyze(&near, &o);
+    assert!(s_chain.fit_score > s_single.fit_score);
 }
 
 #[test]
