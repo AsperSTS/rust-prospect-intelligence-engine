@@ -1,21 +1,17 @@
 use crate::{
     Services,
-    onboarding::{FirstRunCredentialsModal, OnboardingControl},
+    onboarding::OnboardingControl,
     ui,
+    wizard::{SetupWizard, needs_wizard},
 };
 use dioxus::prelude::*;
 
 #[component]
 pub fn App() -> Element {
     let services = consume_context::<Services>();
-    let missing_denue = services
-        .db
-        .paths
-        .secrets()
-        .map(|s| s.denue.trim().is_empty())
-        .unwrap_or(true);
+    let needs_setup = needs_wizard(&services.db.paths);
     let onboarding = use_context_provider(|| OnboardingControl {
-        open: Signal::new(missing_denue),
+        open: Signal::new(needs_setup),
         revision: Signal::new(0),
         first_run_pending_sync: Signal::new(false),
         restored: Signal::new(None),
@@ -24,7 +20,7 @@ pub fn App() -> Element {
     rsx! {
         ui::App {}
         if *onboarding.open.read() {
-            FirstRunCredentialsModal {}
+            SetupWizard {}
         }
     }
 }
@@ -54,17 +50,15 @@ mod tests {
         for hidden in ["Dashboard", "Territorios", "Oportunidades"] {
             assert!(!html.contains(hidden), "advanced item {hidden} leaked");
         }
-        assert!(html.contains("Configura tus credenciales"));
-        assert!(html.contains("Obligatorio"));
+        assert!(html.contains("Paso 1 de 8"));
+        assert!(html.contains("Conecta tu token DENUE"));
         assert!(html.contains("<svg"));
         assert!(html.contains("https://www.inegi.org.mx/servicios/api_denue.html"));
-        // Optional INEGI/Banxico fields stay hidden outside advanced mode.
-        assert_eq!(
-            html.matches("onboarding-field optional\" hidden").count(),
-            2
-        );
-        assert!(html.contains("Guardar tokens"));
-        assert!(html.contains("Configurar después"));
+        assert!(html.contains("data:image/gif;base64,"));
+        assert!(html.contains("Cargar respaldo"));
+        assert!(html.contains("Siguiente"));
+        assert!(!html.contains("Banxico"));
+        assert!(!html.contains("Saltar por ahora"));
     }
 
     #[test]
@@ -72,6 +66,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = AppPaths::at(temp.path()).unwrap();
         save_tokens(&paths, "tok-denue-test", "", "tok-banxico-test", true).unwrap();
+        Settings::default().save(&paths).unwrap();
         let db = Db::open(paths).unwrap();
         let mut dom = VirtualDom::new(App).with_root_context(Services {
             db,
@@ -81,7 +76,26 @@ mod tests {
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
         assert!(html.contains("TU MESA DE TRABAJO"));
-        assert!(!html.contains("Configura tus credenciales"));
+        assert!(!html.contains("Paso 1 de 8"));
+        assert!(!html.contains("Paso 2 de 8"));
+    }
+
+    #[test]
+    fn token_without_settings_file_opens_wizard_at_states_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(temp.path()).unwrap();
+        save_tokens(&paths, "tok-denue-test", "", "", true).unwrap();
+        let db = Db::open(paths).unwrap();
+        let mut dom = VirtualDom::new(App).with_root_context(Services {
+            db,
+            settings: Settings::default(),
+            layout: Layout::Desktop,
+        });
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("Paso 2 de 8"));
+        assert!(html.contains("¿Dónde vendes?"));
+        assert!(html.contains("Saltar por ahora"));
     }
 
     #[test]
@@ -96,8 +110,8 @@ mod tests {
         });
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("onboarding-dialog ios"));
-        assert!(html.contains("Configura tus credenciales"));
+        assert!(html.contains("onboarding-dialog wizard ios"));
+        assert!(html.contains("Paso 1 de 8"));
     }
 
     #[tokio::test]

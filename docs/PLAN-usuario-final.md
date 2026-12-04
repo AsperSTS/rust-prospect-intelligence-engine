@@ -7,12 +7,13 @@
 - Fase 2: perfil Mi oferta (`rules::offer_fit`) con pruebas (`crates/core/tests/offer_fit.rs`); perfiles previos sin cambios (paridad con Python).
 - Fase 3 (parcial): presets de giros (`catalog.rs`), captura de códigos SCIAN y descarga DENUE por rama/clase.
 - Fase 4 (parcial): sección `[mi_oferta]` en `config/templates.toml`.
+- Asistente de inicio en 6 pasos (`crates/ui/src/wizard.rs`).
+- Ajustes con listas (giros por sector, municipios, enlaces genéricos).
 
 **Pendiente**
 - Conteo previo con Cuantificar en la UI.
 - Filtro de municipio directo en la API DENUE.
 - Catálogo SCIAN completo (hoy sólo presets).
-- Primer uso en 3 pasos (el onboarding sigue siendo el modal de token).
 - Editor de plantillas simplificado.
 - App iOS/mobile: la UI no tiene el bloque Mi oferta.
 - Verificar los códigos SCIAN de los presets contra el catálogo oficial del INEGI.

@@ -143,6 +143,20 @@ impl GovernmentClient {
         }
         Err(invalid("La fuente agotó sus reintentos"))
     }
+    /// Official municipality names of a state (INEGI geostatistical catalog; no token needed).
+    pub async fn municipalities(&self, entity: &str, control: &JobControl) -> Result<Vec<String>> {
+        if entity.len() != 2 || !entity.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid("Estado inválido"));
+        }
+        let value = self
+            .json(
+                format!("https://gaia.inegi.org.mx/wscatgeo/mgem/{entity}"),
+                None,
+                control,
+            )
+            .await?;
+        parse_municipalities(&value)
+    }
     // Mirrors the official DENUE geographic/sector pagination parameters.
     #[allow(clippy::too_many_arguments)]
     pub async fn denue_page(
@@ -295,6 +309,19 @@ impl GovernmentClient {
         }
         Ok(out)
     }
+}
+pub fn parse_municipalities(value: &Value) -> Result<Vec<String>> {
+    let mut names = value["datos"]
+        .as_array()
+        .ok_or_else(|| invalid("El catálogo de municipios devolvió un esquema inesperado"))?
+        .iter()
+        .filter_map(|m| m["nom_agem"].as_str())
+        .map(|n| n.trim().to_owned())
+        .filter(|n| !n.is_empty() && n.chars().count() <= 120)
+        .collect::<Vec<_>>();
+    names.sort_by_key(|n| crate::catalog::fold(n));
+    names.dedup();
+    Ok(names)
 }
 pub fn denue_record(raw: Value, entity: &str) -> Result<Prospect> {
     let obj = raw
@@ -503,5 +530,18 @@ mod token_check_tests {
         let client = GovernmentClient::new().unwrap();
         assert_eq!(client.check_denue("a/b").await, TokenCheck::Rejected);
         assert_eq!(client.check_banxico("corto").await, TokenCheck::Rejected);
+    }
+}
+
+#[cfg(test)]
+mod municipality_tests {
+    #[test]
+    fn parses_and_sorts_official_catalog() {
+        let value = serde_json::json!({"datos":[{"nom_agem":"Tehuacán"},{"nom_agem":"Acajete"},{"nom_agem":"Ángel"}]});
+        assert_eq!(
+            super::parse_municipalities(&value).unwrap(),
+            ["Acajete", "Ángel", "Tehuacán"]
+        );
+        assert!(super::parse_municipalities(&serde_json::json!({})).is_err());
     }
 }

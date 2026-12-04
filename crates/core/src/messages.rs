@@ -423,6 +423,57 @@ fn mi_oferta_map(t: &Templates) -> BTreeMap<String, String> {
     map
 }
 
+/// WhatsApp styles offered during setup: (key, rendered example for a sample business).
+pub fn offer_message_previews(settings: &Settings, home: &Path) -> Result<Vec<(String, String)>> {
+    let templates = Templates::load(home).or_else(|_| Templates::parse_toml(BUNDLED_TEMPLATES))?;
+    let sample = Prospect {
+        id: "ejemplo".into(),
+        nombre: "Negocio Ejemplo".into(),
+        giro: "Comercio".into(),
+        giro_display: "tu giro".into(),
+        ..Default::default()
+    };
+    let map = mi_oferta_map(&templates);
+    let keys = map
+        .keys()
+        .filter(|k| k.starts_with("wa_"))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut out = Vec::new();
+    for key in &keys {
+        let mut only = templates.clone();
+        for other in &keys {
+            only.mi_oferta.insert(other.clone(), map[key].clone());
+        }
+        let message = first(&sample, "whatsapp", &[], settings, &only, Profile::MiOferta)?;
+        out.push((key.clone(), message.cuerpo));
+    }
+    Ok(out)
+}
+/// Use one WhatsApp text for every business: a bundled style key (`wa_A`…) or the user's own text.
+/// `{nombre}`, `{owner}`, `{oferta}`, `{problema}` and `{giro_corto}` stay available.
+pub fn set_offer_whatsapp(home: &Path, key: Option<&str>, custom: Option<&str>) -> Result<()> {
+    let mut templates =
+        Templates::load(home).or_else(|_| Templates::parse_toml(BUNDLED_TEMPLATES))?;
+    let map = mi_oferta_map(&templates);
+    let text = match (custom.map(str::trim).filter(|s| !s.is_empty()), key) {
+        (Some(own), _) => own.to_owned(),
+        (None, Some(k)) => map
+            .get(k)
+            .cloned()
+            .ok_or_else(|| invalid("Estilo de mensaje desconocido"))?,
+        (None, None) => return Ok(()),
+    };
+    if text.chars().count() > 600 {
+        return Err(invalid(
+            "Tu mensaje es demasiado largo (máximo 600 caracteres)",
+        ));
+    }
+    for k in map.keys().filter(|k| k.starts_with("wa_")) {
+        templates.mi_oferta.insert(k.clone(), text.clone());
+    }
+    Templates::save(home, &templates.to_toml()?)
+}
 fn with_final_stop(text: &str) -> String {
     let text = text.trim();
     if text.is_empty() || text.ends_with(['.', '!', '?']) {
@@ -1096,5 +1147,33 @@ mod editor_tests {
         assert_eq!(own.cuerpo, "Propio Dulces Lupita");
         let still = followup(&offer_prospect(), 1, &settings, &partial, Profile::MiOferta);
         assert!(still.cuerpo.contains("Dulces Lupita"));
+    }
+}
+
+#[cfg(test)]
+mod setup_message_tests {
+    use super::*;
+
+    #[test]
+    fn previews_and_chosen_style_persist() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let settings = Settings {
+            offer_text: "páginas web".into(),
+            ..Default::default()
+        };
+        let previews = offer_message_previews(&settings, temp.path()).unwrap();
+        assert!(previews.len() >= 4);
+        assert!(previews.iter().all(|(_, text)| !text.contains('{')));
+        set_offer_whatsapp(temp.path(), Some(&previews[1].0), None).unwrap();
+        let after = offer_message_previews(&settings, temp.path()).unwrap();
+        assert!(after.iter().all(|(_, text)| *text == after[0].1));
+        set_offer_whatsapp(
+            temp.path(),
+            None,
+            Some("Hola, soy {owner}. ¿Con quién hablo en {nombre}?"),
+        )
+        .unwrap();
+        let own = offer_message_previews(&settings, temp.path()).unwrap();
+        assert!(own[0].1.contains("Negocio Ejemplo"));
     }
 }

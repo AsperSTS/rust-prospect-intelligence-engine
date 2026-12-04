@@ -828,7 +828,7 @@ pub fn offer_fit(
         || offer
             .municipios
             .iter()
-            .any(|m| m.trim().eq_ignore_ascii_case(p.municipio.trim()))
+            .any(|m| crate::catalog::fold(m.trim()) == crate::catalog::fold(p.municipio.trim()))
     {
         10
     } else {

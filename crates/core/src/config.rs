@@ -219,6 +219,13 @@ pub struct Settings {
     pub offer_signals: String,
     /// Minimum fit to suggest contacting a business today.
     pub fit_threshold: i64,
+    /// Generic profile links ("Tus enlaces"); mirrored into the legacy link fields.
+    pub owner_links: Vec<String>,
+    /// The guided first-run setup was completed or skipped.
+    pub setup_done: bool,
+    /// "Mi ubicación", marked by hand on the map; both set or both empty.
+    pub user_lat: Option<f64>,
+    pub user_lon: Option<f64>,
 }
 pub const OFFER_SIGNAL_PACKS: &[(&str, &str)] = &[
     (
@@ -265,10 +272,54 @@ impl Default for Settings {
             offer_municipios: Vec::new(),
             offer_signals: "digital".into(),
             fit_threshold: 40,
+            owner_links: Vec::new(),
+            setup_done: false,
+            user_lat: None,
+            user_lon: None,
         }
     }
 }
 impl Settings {
+    /// Replace the generic link list and mirror it into the legacy template fields
+    /// (LinkedIn → linkedin, GitHub/Behance/Dribbble → portafolio, first other → web).
+    pub fn set_links(&mut self, links: Vec<String>) {
+        let links = links
+            .into_iter()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>();
+        let has = |l: &str, hosts: &[&str]| {
+            let l = l.to_lowercase();
+            hosts.iter().any(|h| l.contains(h))
+        };
+        self.owner_linkedin = links
+            .iter()
+            .find(|l| has(l, &["linkedin.com"]))
+            .cloned()
+            .unwrap_or_default();
+        self.owner_portfolio = links
+            .iter()
+            .find(|l| {
+                has(
+                    l,
+                    &["github.com", "behance.net", "dribbble.com", "gitlab.com"],
+                )
+            })
+            .cloned()
+            .unwrap_or_default();
+        self.owner_website = links
+            .iter()
+            .find(|l| *l != &self.owner_linkedin && *l != &self.owner_portfolio)
+            .cloned()
+            .unwrap_or_default();
+        self.owner_links = links;
+    }
+    pub fn user_location(&self) -> Option<(f64, f64)> {
+        self.user_lat.zip(self.user_lon)
+    }
+    pub fn set_user_location(&mut self, location: Option<(f64, f64)>) {
+        (self.user_lat, self.user_lon) = location.unzip();
+    }
     /// A fresh desktop starts with CDMX only; saved selections stay intentional.
     pub fn load_desktop(paths: &AppPaths) -> Result<Self> {
         let mut settings = Self::load(paths)?;
@@ -323,6 +374,13 @@ impl Settings {
             .collect();
         s.entities.sort();
         s.entities.dedup();
+        if s.owner_links.is_empty() {
+            s.owner_links = [&s.owner_website, &s.owner_portfolio, &s.owner_linkedin]
+                .iter()
+                .map(|l| l.trim().to_owned())
+                .filter(|l| !l.is_empty())
+                .collect();
+        }
         s.validate()?;
         Ok(s)
     }
@@ -407,6 +465,21 @@ impl Settings {
             || !(0..=100).contains(&self.fit_threshold)
         {
             return Err(invalid("Datos de Mi oferta inválidos"));
+        }
+        if self.owner_links.len() > 10
+            || self
+                .owner_links
+                .iter()
+                .any(|l| l.chars().count() > 300 || l.contains(['\r', '\n']))
+        {
+            return Err(invalid("Enlace de perfil inválido o demasiado largo"));
+        }
+        if self.user_lat.is_some() != self.user_lon.is_some()
+            || self
+                .user_location()
+                .is_some_and(|(lat, lon)| !crate::maps::valid_location(lat, lon))
+        {
+            return Err(invalid("Mi ubicación fuera de rango"));
         }
         if !["automatizacion", "web_marketing", "mi_oferta"].contains(&self.profile.as_str())
             || !["light", "dark"].contains(&self.theme.as_str())
@@ -588,6 +661,26 @@ mod persistence_tests {
         assert_eq!(std::fs::read_dir(&paths.backups).unwrap().count(), 1);
     }
 
+    #[test]
+    fn user_location_is_optional_paired_bounded_and_survives_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(temp.path()).unwrap();
+        let mut settings = Settings::from_json(br#"{"owner_name":"Usuario"}"#).unwrap();
+        assert_eq!(settings.user_location(), None);
+        settings.set_user_location(Some((19.4326, -99.1332)));
+        settings.save(&paths).unwrap();
+        assert_eq!(
+            Settings::load(&paths).unwrap().user_location(),
+            Some((19.4326, -99.1332))
+        );
+        for bad in [(90.0, 0.0), (0.0, 181.0), (f64::NAN, 0.0)] {
+            settings.set_user_location(Some(bad));
+            assert!(settings.validate().is_err());
+        }
+        settings.set_user_location(None);
+        settings.user_lat = Some(19.0);
+        assert!(settings.validate().is_err());
+    }
     #[test]
     fn auto_update_period_respects_fixed_weekly_and_monthly_intervals() {
         let d = parse_date("2026-11-12").unwrap();

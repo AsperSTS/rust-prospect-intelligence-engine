@@ -21,13 +21,23 @@ Todo corre en tu computadora. No hay servidor ni suscripción, y la app no enví
 
 ## Primeros pasos
 
-1. **Consigue el token DENUE** (gratis, es tu llave para consultar el INEGI): [API DENUE](https://www.inegi.org.mx/servicios/api_denue.html). La app te lo pide al abrirla.
-2. **Ajustes → Mi oferta:** escribe qué vendes, busca y elige los giros a los que le vendes (o captura un código SCIAN), el tipo de señales que te interesan, la calificación mínima y los municipios preferidos.
-3. **Elige estados y tamaño** de los negocios que quieres.
-4. **Negocios → «Actualizar mi lista»:** descarga del DENUE solo los giros que elegiste. Necesitas al menos un giro.
-5. **Revisa sitios:** la app revisa el sitio web de cada negocio para detectar señales (sin sitio, sin HTTPS, sin WhatsApp, sin correo).
-6. **Hoy:** contacta a los primeros de la lista, marca el resultado y usa **Seguimientos** (Pendientes / Respondieron).
-7. **Exporta a Excel** la lista cuando la necesites.
+Al abrir la app por primera vez, un asistente de 6 pasos te guía. Si no quieres configurarlo ahora, pulsa **Saltar por ahora**: la app usa valores por defecto y no vuelve a mostrar el asistente.
+
+1. **Token DENUE:** pega tu token en el campo del paso. Si aún no lo tienes, una guía animada te muestra cómo pedirlo gratis en [API DENUE](https://www.inegi.org.mx/servicios/api_denue.html). El token llega por correo. (En la primera pantalla también puedes elegir «Cargar respaldo» si ya tienes un `.zip`.)
+2. **Estados donde vendes:** elige uno o más estados. La app descargará los negocios de ahí.
+3. **Tamaño del negocio:** marca los rangos de personas que te sirven, de 0–5 hasta 251 o más.
+4. **Giros:** elige un sector y marca los giros de la lista. Puedes sumar varios sectores, o marcar **Todo el sector**. Necesitas al menos un giro.
+5. **Tu oferta:** escribe qué vendes, qué problema resuelves (opcional), tu nombre, tu WhatsApp (opcional) y el tipo de señales que te interesan.
+6. **Listo:** revisa el resumen y elige cada cuánto se actualiza tu lista: **Sólo manual**, **Cada semana** o **Cada mes**. Pulsa **Descargar mis negocios**: la app descarga los estados que elegiste y abre **Negocios**.
+
+Después del asistente:
+
+- **Negocios → «Actualizar mi lista»:** vuelve a descargar del DENUE tus giros y estados cuando quieras.
+- **Revisa sitios:** la app revisa el sitio web de cada negocio para detectar señales (sin sitio, sin HTTPS, sin WhatsApp, sin correo).
+- **Hoy:** contacta a los primeros de la lista, marca el resultado y usa **Seguimientos** (Pendientes / Respondieron).
+- **Exporta a Excel** la lista cuando la necesites.
+
+Todo lo del asistente se puede cambiar en **Ajustes → Mi oferta**. Ahí los giros se eligen por sector con casillas, los municipios preferidos se eligen de los que hay en tu base, y **Tus enlaces** es una lista genérica de enlaces (reemplaza Portafolio, LinkedIn y Página web). **¿Qué problema resuelves?** reemplaza a «Diferenciador». **¿Cuántos negocios quieres ver?** ofrece Más negocios (30), Equilibrado (40) o Sólo los mejores (60).
 
 ## Cómo se calcula la calificación (Mi oferta)
 
