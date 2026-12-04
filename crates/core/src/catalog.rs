@@ -140,7 +140,8 @@ pub const PRESETS: &[GiroPreset] = &[
     g("3363", "Autopartes", "autopartes automotriz"),
 ];
 
-fn fold(s: &str) -> String {
+/// Lowercase without Spanish accents, for tolerant name matching.
+pub fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
@@ -170,13 +171,75 @@ pub fn search(text: &str) -> Vec<&'static GiroPreset> {
         .collect()
 }
 
-/// Display name for a code: the preset name, or the code itself.
-pub fn name(code: &str) -> String {
+/// SCIAN 2018 sectors (official names, shortened). `codes` are the DENUE sector codes.
+pub struct Sector {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub codes: &'static [&'static str],
+}
+
+const fn sector(id: &'static str, name: &'static str, codes: &'static [&'static str]) -> Sector {
+    Sector { id, name, codes }
+}
+
+pub const SECTORS: &[Sector] = &[
+    sector("46", "Comercio al por menor (tiendas)", &["46"]),
+    sector("72", "Restaurantes, hoteles y alimentos", &["72"]),
+    sector("62", "Salud y asistencia social", &["62"]),
+    sector(
+        "81",
+        "Otros servicios (talleres, estéticas, reparación)",
+        &["81"],
+    ),
+    sector(
+        "54",
+        "Servicios profesionales, científicos y técnicos",
+        &["54"],
+    ),
+    sector("61", "Servicios educativos", &["61"]),
+    sector("71", "Esparcimiento, cultura y deporte", &["71"]),
+    sector("53", "Inmobiliarios y de alquiler", &["53"]),
+    sector("56", "Apoyo a los negocios y manejo de residuos", &["56"]),
+    sector("43", "Comercio al por mayor (distribuidores)", &["43"]),
+    sector("31-33", "Industrias manufactureras", &["31", "32", "33"]),
+    sector("23", "Construcción", &["23"]),
+    sector(
+        "48-49",
+        "Transportes, correos y almacenamiento",
+        &["48", "49"],
+    ),
+    sector("51", "Información en medios masivos", &["51"]),
+    sector("52", "Servicios financieros y de seguros", &["52"]),
+    sector("11", "Agricultura, ganadería, pesca y forestal", &["11"]),
+    sector("21", "Minería", &["21"]),
+    sector("22", "Electricidad, agua y gas", &["22"]),
+];
+
+/// Sector id ("31-33", "62"…) that a 2–6 digit code belongs to.
+pub fn sector_of(code: &str) -> Option<&'static Sector> {
+    let two = code.get(..2)?;
+    SECTORS.iter().find(|s| s.codes.contains(&two))
+}
+
+/// Popular giros inside a sector, for multi-select lists.
+pub fn presets_in(sector_id: &str) -> Vec<&'static GiroPreset> {
     PRESETS
         .iter()
-        .find(|p| p.code == code)
-        .map(|p| p.name.to_owned())
-        .unwrap_or_else(|| format!("SCIAN {code}"))
+        .filter(|p| sector_of(p.code).is_some_and(|s| s.id == sector_id))
+        .collect()
+}
+
+/// Display name for a code: the preset name, a whole-sector name, or "Giro <code>".
+pub fn name(code: &str) -> String {
+    if let Some(p) = PRESETS.iter().find(|p| p.code == code) {
+        return p.name.to_owned();
+    }
+    if code.len() == 2
+        && let Some(s) = sector_of(code)
+    {
+        return format!("{} (todo el sector)", s.name);
+    }
+    format!("Giro {code}")
 }
 
 #[cfg(test)]
@@ -188,6 +251,16 @@ mod tests {
         assert_eq!(search("Dentista")[0].code, "6212");
         assert!(search("estética").iter().any(|p| p.code == "8121"));
         assert!(search("zzz").is_empty());
+    }
+
+    #[test]
+    fn every_preset_belongs_to_a_sector() {
+        for p in PRESETS {
+            assert!(sector_of(p.code).is_some(), "{}", p.code);
+        }
+        assert!(presets_in("62").iter().any(|p| p.code == "6212"));
+        assert!(presets_in("31-33").iter().any(|p| p.code == "3363"));
+        assert!(name("62").contains("todo el sector"));
     }
 
     #[test]

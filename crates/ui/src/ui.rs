@@ -1,3 +1,4 @@
+mod mapview;
 mod mobile;
 mod settings;
 mod workspace;
@@ -27,6 +28,7 @@ fn active_profile(settings: &prospect_core::Settings) -> Profile {
 pub enum Screen {
     #[default]
     Today,
+    Map,
     Dashboard,
     Updates,
     Followups,
@@ -42,6 +44,7 @@ impl Screen {
     fn label(self) -> &'static str {
         match self {
             Self::Today => "Hoy",
+            Self::Map => "Mapa",
             Self::Dashboard => "Dashboard",
             Self::Updates => "Actualizaciones",
             Self::Followups => "Seguimientos",
@@ -872,28 +875,33 @@ pub fn App() -> Element {
             return;
         }
         ctrl.first_run_pending_sync.set(false);
-        let mut updated = first_run_ui.settings.peek().clone();
-        if !updated.entities.iter().any(|e| e == "09") {
-            updated.entities.push("09".into());
-            updated.entities.sort();
-            updated.entities.dedup();
-            if let Err(e) = updated.save(&first_run_db.paths) {
+        // The setup wizard saved the user's choices to disk: reload them before downloading.
+        let updated = match prospect_core::Settings::load(&first_run_db.paths) {
+            Ok(s) => s,
+            Err(e) => {
                 first_run_ui
                     .toast
-                    .set(format!("No se guardó CDMX por defecto: {e}"));
-            } else {
-                first_run_ui.settings.set(updated);
+                    .set(format!("No se pudieron leer tus ajustes: {e}"));
+                return;
             }
-        }
-        first_run_ui.settings_tab.set(1);
-        first_run_ui.screen.set(Screen::Settings);
+        };
+        let label = if updated.entities.len() == 1 {
+            format!(
+                "Descarga inicial · {}",
+                prospect_core::config::entity_name(&updated.entities[0])
+            )
+        } else {
+            format!("Descarga inicial · {} estados", updated.entities.len())
+        };
+        first_run_ui.settings.set(updated);
+        first_run_ui.screen.set(Screen::Base);
         job_start_sync(
             first_run_ui,
             first_run_db.clone(),
-            Some(vec!["09".into()]),
+            None,
             false,
             false,
-            Some("Descarga inicial · Ciudad de México".into()),
+            Some(label),
         );
     });
     let auto_db = db.clone();
@@ -1140,6 +1148,7 @@ pub fn App() -> Element {
     let menu = [
         (Screen::Dashboard, 0),
         (Screen::Today, totals.today),
+        (Screen::Map, 0),
         (Screen::Followups, totals.due),
         (Screen::Conversations, totals.conversations),
         (Screen::Base, totals.total),
@@ -1193,6 +1202,7 @@ pub fn App() -> Element {
                             }Pagination{data:page_data.clone(),query}
                         }if !selected.read().is_empty(){ProspectDetail{key:"{selected}:{profile.id()}",id:selected.read().clone(),profile}}else{section{class:"panel detail-empty",h2{"Elige un establecimiento"}p{class:"muted","Verás contexto, evidencia y la siguiente acción."}}}}}
                     },
+                    Screen::Map=>rsx!{mapview::MapPanel{key:"{profile.id()}",profile}},
                     Screen::Dashboard=>rsx!{DashboardPanel{key:"{profile.id()}",profile}},
                     Screen::Updates|Screen::Settings=>rsx!{settings::SettingsPanel{}},
                     Screen::Metrics=>rsx!{MetricsPanel{key:"{profile.id()}",profile}},
@@ -2353,8 +2363,10 @@ mod review_tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = prospect_core::AppPaths::at(temp.path()).unwrap();
         crate::onboarding::save_tokens(&paths, "tok-denue-test", "", "", true).unwrap();
-        let settings = prospect_core::Settings::load_desktop(&paths).unwrap();
+        let mut settings = prospect_core::Settings::load_desktop(&paths).unwrap();
         assert!(settings.entities.iter().any(|e| e == "09"));
+        // Operator view: auto-update, history and progress live behind advanced mode.
+        settings.advanced_mode = true;
         let db = prospect_core::Db::open(paths).unwrap();
         assert!(temp.path().join("templates.toml").is_file());
 
@@ -2377,15 +2389,15 @@ mod review_tests {
         assert!(html0.contains(">Plantillas de mensajes<"));
         assert!(html0.contains("Ayuda sobre Perfil"));
         assert!(html0.contains("Ayuda sobre Plantillas de mensajes"));
-        assert!(html0.contains("Ver ejemplos de diferenciador"));
+        assert!(!html0.contains("Ver ejemplos de diferenciador"));
         assert!(!html0.contains("Tu firma y metas"));
         assert!(!html0.contains("Tu credencial"));
         assert!(!html0.contains("Valor agregado"));
         assert!(html0.contains("Nombre completo"));
-        assert!(html0.contains("Diferenciador"));
-        assert!(html0.contains("Portafolio"));
-        assert!(html0.contains("LinkedIn"));
-        assert!(html0.contains("Página web"));
+        assert!(html0.contains("¿Qué problema resuelves?"));
+        assert!(html0.contains("Tus enlaces"));
+        assert!(html0.contains("Agregar enlace"));
+        assert!(!html0.contains("SCIAN"));
         assert!(html0.contains("Metas diarias"));
         assert!(!html0.contains(">Editar<"));
         assert!(!html0.contains("Vista previa en vivo"));
@@ -2429,7 +2441,7 @@ mod review_tests {
             });
         dom1.rebuild_in_place();
         let initial_html1 = dioxus_ssr::render(&dom1);
-        assert!(initial_html1.contains(">Alcance<"));
+        assert!(initial_html1.contains(">Estados y tamaño<"));
         assert!(initial_html1.contains("Ayuda sobre Alcance"));
         assert!(initial_html1.contains("Ayuda sobre Tu base"));
         assert!(initial_html1.contains("1 estado elegido"));

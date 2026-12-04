@@ -1,5 +1,6 @@
 //! Territory, business size and the state of the local base.
 use super::*;
+use prospect_core::catalog::fold;
 
 const SIZES: [(&str, &str, &str); 7] = [
     ("1", "0–5", "Micro"),
@@ -10,20 +11,6 @@ const SIZES: [(&str, &str, &str); 7] = [
     ("6", "101–250", "Mediana"),
     ("7", "251+", "Grande"),
 ];
-
-fn simple(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' => 'a',
-            'é' => 'e',
-            'í' => 'i',
-            'ó' => 'o',
-            'ú' => 'u',
-            other => other,
-        })
-        .collect()
-}
 
 #[component]
 pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> Element {
@@ -90,7 +77,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
         .iter()
         .filter(|code| count_of(code) > 0)
         .count();
-    let needle = simple(filter.read().trim());
+    let needle = fold(filter.read().trim());
     let suggested_missing = prospect_core::config::DESKTOP_EXPANSION
         .iter()
         .any(|(code, _)| !snapshot.entities.iter().any(|e| e == code));
@@ -102,7 +89,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
         div { class: "st-grid st-grid-scope",
             section { class: "panel st-scope",
                 div { class: "panel-heading",
-                    h2 { "Alcance" }
+                    h2 { "Estados y tamaño" }
                     span { class: "muted small st-head-meta",
                         if snapshot.entities.len() == 1 { "1 estado elegido" } else { "{snapshot.entities.len()} estados elegidos" }
                     }
@@ -111,7 +98,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                 div { class: "form-body",
                     div { class: "st-block st-block-grow",
                         div { class: "st-block-head",
-                            strong { "Estados" }
+                            strong { "Estados donde vendes" }
                             TextEntry {
                                 kind: "search",
                                 class: "st-filter",
@@ -133,7 +120,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                         }
                         div { class: "st-states", role: "group", aria_label: "Estados de interés",
                             for (code, name) in prospect_core::config::ENTITIES {
-                                if needle.is_empty() || simple(name).contains(&needle) {
+                                if needle.is_empty() || fold(name).contains(&needle) {
                                     {
                                         let selected = snapshot.entities.iter().any(|c| c == code);
                                         let records = count_of(code);
@@ -170,7 +157,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                     div { class: "st-block",
                         div { class: "st-block-head",
                             strong { "Tamaño del negocio" }
-                            span { class: "muted small", "Empleados" }
+                            span { class: "muted small", "Por número de empleados" }
                         }
                         div { class: "st-sizes", role: "group", aria_label: "Tamaño del negocio",
                             for (code, range, kind) in SIZES {
@@ -202,7 +189,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                             }
                         }
                     }
-                    div { class: "st-block",
+                    div { class: "st-block", hidden: !snapshot.advanced_mode,
                         div { class: "st-block-head",
                             strong { "Actualización automática" }
                             span { class: "muted small", "Al abrir la app" }
@@ -227,18 +214,22 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
             section { class: "panel st-base",
                 div { class: "panel-heading",
                     h2 {
-                        if profile == Profile::Automatizacion {
+                        if !snapshot.advanced_mode {
+                            "Tu base"
+                        } else if profile == Profile::Automatizacion {
                             "Tu base · Automatización"
                         } else {
                             "Tu base · Web y marketing"
                         }
                     }
                     div { class: "st-head-actions",
+                        if snapshot.advanced_mode {
                         Segmented {
                             name: "Vista de la base",
                             options: vec![("states".to_owned(), "Estados"), ("history".to_owned(), "Historial")],
-                            value: if showing_history { "history" } else { "states" },
+                            value: if showing_history && saved.advanced_mode { "history" } else { "states" },
                             onpick: move |view: String| history.set(view == "history"),
+                        }
                         }
                         super::HelpButton { topic: super::HelpTopic::Base, label: "Tu base" }
                     }
@@ -268,8 +259,10 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                 div { class: "stats-grid st-stats",
                                     StatCard { label: "Empresas", value: number(total_records), note: "En tu base" }
                                     StatCard { label: "Estados con datos", value: format!("{loaded} / {}", saved.entities.len()), note: "De tu selección" }
-                                    StatCard { label: "Grupos listos", value: number(complete), note: "Ya consultados" }
-                                    StatCard { label: "Por explorar", value: number(waiting), note: "Grupos pendientes" }
+                                    if saved.advanced_mode {
+                                        StatCard { label: "Grupos listos", value: number(complete), note: "Ya consultados" }
+                                        StatCard { label: "Por explorar", value: number(waiting), note: "Grupos pendientes" }
+                                    }
                                 }
                                 div { class: "st-actions",
                                     button {
@@ -296,7 +289,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                         }
                                     }
                                 }
-                                if showing_history {
+                                if showing_history && saved.advanced_mode {
                                     div { class: "st-scroll st-history",
                                         workspace::BatchHistory { key: "bh-{profile.id()}", profile, embedded: true }
                                     }
@@ -305,7 +298,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                         table {
                                             thead {
                                                 tr {
-                                                    for h in ["Estado", "En base", "Avance", ""] {
+                                                    for h in ["Estado", "En base", if saved.advanced_mode { "Avance" } else { "" }, ""] {
                                                         th { scope: "col", "{h}" }
                                                     }
                                                 }
@@ -331,7 +324,7 @@ pub(super) fn ScopeTab(mut draft: Signal<Settings>, mut pane: Signal<usize>) -> 
                                                                     }
                                                                 }
                                                                 td { class: "st-num", "{number(count)}" }
-                                                                td { class: "st-num", "{done} / {groups}" }
+                                                                td { class: "st-num", if saved.advanced_mode { "{done} / {groups}" } }
                                                                 td { class: "st-action",
                                                                     workspace::StateImportAction {
                                                                         entity: entity.clone(),

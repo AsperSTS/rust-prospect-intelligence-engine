@@ -2,9 +2,11 @@
 mod app_shell;
 #[cfg(target_os = "ios")]
 mod ios;
+mod mapview;
 mod onboarding;
 mod ui;
 mod view_cache;
+mod wizard;
 
 pub use app_shell::App;
 use prospect_core::{Db, Settings};

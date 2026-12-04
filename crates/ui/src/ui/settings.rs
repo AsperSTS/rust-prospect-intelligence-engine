@@ -415,7 +415,6 @@ fn ProfilePanel(
     let snapshot = draft.read().clone();
     let datos = datos_rows.read();
     let error = use_signal(String::new);
-    let mut value_tip = use_signal(|| false);
     let is_open = *open.read();
 
     rsx! {
@@ -448,6 +447,10 @@ fn ProfilePanel(
                 class: "form-body st-profile-body",
                 hidden: !is_open,
                 OfferBlock { draft }
+                div { class: "st-block-head st-section-head",
+                    strong { "Tus datos" }
+                    span { class: "muted small", "Se usan en tus mensajes" }
+                }
                 div { class: "st-profile-grid",
                     label {
                         "Nombre completo"
@@ -466,33 +469,7 @@ fn ProfilePanel(
                             oninput: move |e: FormEvent| draft.write().owner_whatsapp = e.value(),
                         }
                     }
-                    label {
-                        "Portafolio"
-                        TextEntry {
-                            kind: "url",
-                            initial: snapshot.owner_portfolio.clone(),
-                            placeholder: "https://github.com/usuario",
-                            oninput: move |e: FormEvent| draft.write().owner_portfolio = e.value(),
-                        }
-                    }
-                    label {
-                        "LinkedIn"
-                        TextEntry {
-                            kind: "url",
-                            initial: snapshot.owner_linkedin.clone(),
-                            placeholder: "https://linkedin.com/in/usuario",
-                            oninput: move |e: FormEvent| draft.write().owner_linkedin = e.value(),
-                        }
-                    }
-                    label {
-                        "Página web"
-                        TextEntry {
-                            kind: "url",
-                            initial: snapshot.owner_website.clone(),
-                            placeholder: "https://tusitio.com",
-                            oninput: move |e: FormEvent| draft.write().owner_website = e.value(),
-                        }
-                    }
+                    LinksEditor { draft }
                     for (label, value, in_use) in datos.iter().cloned() {
                         {
                             let edit_label = label.clone();
@@ -526,42 +503,13 @@ fn ProfilePanel(
                 }
                 div { class: "st-profile-bottom",
                     div { class: "st-field-wrap st-profile-diff",
-                        div { class: "st-field-head",
-                            span { class: "st-field-label", "Diferenciador" }
-                            span { class: "st-inline-help",
-                                button {
-                                    class: "st-help-btn st-help-btn-sm",
-                                    r#type: "button",
-                                    aria_label: "Ver ejemplos de diferenciador",
-                                    aria_expanded: *value_tip.read(),
-                                    onclick: move |_| {
-                                        let open = *value_tip.peek();
-                                        value_tip.set(!open);
-                                    },
-                                    "?"
-                                }
-                                div {
-                                    class: if *value_tip.read() { "st-hover-tip open" } else { "st-hover-tip" },
-                                    role: "tooltip",
-                                    strong { "Ejemplos de diferenciador:" }
-                                    ul {
-                                        li { "«Automatizo reportes semanales y pedidos para talleres y distribuidoras.»" }
-                                        li { "«Ayudo a negocios locales a captar más clientes desde Google Maps.»" }
-                                        li { "«Conecto inventario y cotizaciones sin cambiar las herramientas que ya usan.»" }
-                                    }
-                                    span { class: "muted small",
-                                        "Se inserta automáticamente donde uses el bloque "
-                                        InlineTag { label: "Diferenciador", own: true }
-                                        "."
-                                    }
-                                }
+                        label {
+                            "¿Qué problema resuelves?"
+                            TextEntry {
+                                initial: snapshot.owner_credential.clone(),
+                                placeholder: "Ej. Te ayudo a recibir más clientes por WhatsApp",
+                                oninput: move |e: FormEvent| draft.write().owner_credential = e.value(),
                             }
-                        }
-                        TextEntry {
-                            label: "Diferenciador".to_owned(),
-                            initial: snapshot.owner_credential.clone(),
-                            placeholder: "Qué problema resuelves en una frase corta",
-                            oninput: move |e: FormEvent| draft.write().owner_credential = e.value(),
                         }
                     }
                     div { class: "st-block st-profile-goals",
@@ -654,13 +602,277 @@ fn ProfilePanel(
     }
 }
 
+/// Editable list of the user's own links (web, portfolio, social), max 10.
+#[component]
+fn LinksEditor(mut draft: Signal<Settings>) -> Element {
+    let mut epoch = use_signal(|| 0u32);
+    let links = draft.read().owner_links.clone();
+    let count = links.len();
+    let rows = links.iter().cloned().enumerate().collect::<Vec<_>>();
+    rsx! {
+        div { class: "st-links st-offer-wide",
+            span { class: "st-field-label", "Tus enlaces" }
+            for (i, link) in rows {
+                div { key: "link-{epoch}-{i}", class: "st-link-row",
+                    TextEntry {
+                        kind: "url",
+                        label: format!("Enlace {}", i + 1),
+                        initial: link,
+                        placeholder: "https://…",
+                        oninput: move |e: FormEvent| {
+                            let mut next = draft.peek().owner_links.clone();
+                            if let Some(slot) = next.get_mut(i) {
+                                *slot = e.value();
+                            }
+                            draft.write().set_links(next);
+                        },
+                    }
+                    button {
+                        class: "st-icon-btn",
+                        r#type: "button",
+                        aria_label: format!("Quitar enlace {}", i + 1),
+                        onclick: move |_| {
+                            let mut next = draft.peek().owner_links.clone();
+                            if i < next.len() {
+                                next.remove(i);
+                            }
+                            draft.write().set_links(next);
+                            epoch += 1;
+                        },
+                        "×"
+                    }
+                }
+            }
+            if count < 10 {
+                button {
+                    class: "link-button small st-link-add",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let mut next = draft.peek().owner_links.clone();
+                        next.push(String::new());
+                        draft.write().set_links(next);
+                    },
+                    "+ Agregar enlace"
+                }
+            }
+        }
+    }
+}
+
+/// Optional municipality preference, backed by the official INEGI catalog.
+#[component]
+fn MunicipiosPicker(mut draft: Signal<Settings>) -> Element {
+    let mut open = use_signal(|| false);
+    let is_open = *open.read();
+    let selected = draft.read().offer_municipios.clone();
+    rsx! {
+        div { class: "st-offer-wide st-muni",
+            div { class: "st-block-head",
+                span { class: "st-field-label", "Municipios preferidos (opcional)" }
+                button {
+                    class: "button secondary compact st-muni-toggle",
+                    r#type: "button",
+                    aria_expanded: if is_open { "true" } else { "false" },
+                    onclick: move |_| open.set(!is_open),
+                    if is_open { "Ocultar lista" } else { "Elegir municipios" }
+                }
+            }
+            if !selected.is_empty() {
+                div { class: "st-chips",
+                    for m in selected {
+                        {
+                            let remove = m.clone();
+                            rsx! {
+                                span { key: "{m}", class: "st-chip st-offer-chip",
+                                    "{m}"
+                                    button {
+                                        class: "st-chip-remove",
+                                        r#type: "button",
+                                        aria_label: format!("Quitar {m}"),
+                                        onclick: move |_| draft.write().offer_municipios.retain(|x| *x != remove),
+                                        "×"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if is_open {
+                MunicipiosList { draft }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct MunicipioOptions {
+    names: Vec<String>,
+    error: Option<String>,
+}
+
+/// Deduplicates ignoring case and accents; the first spelling wins, so pass the official one first.
+fn merge_municipios(official: Vec<String>, local: Vec<String>) -> Vec<String> {
+    let mut merged = BTreeMap::new();
+    for name in official.into_iter().chain(local) {
+        merged
+            .entry(prospect_core::catalog::fold(&name))
+            .or_insert(name);
+    }
+    merged.into_values().collect()
+}
+
+fn matching_municipios<'a>(names: &'a [String], filter: &str) -> Vec<&'a String> {
+    let needle = prospect_core::catalog::fold(filter.trim());
+    names
+        .iter()
+        .filter(|name| prospect_core::catalog::fold(name).contains(&needle))
+        .collect()
+}
+
+async fn load_municipios(db: Db, entities: Vec<String>) -> MunicipioOptions {
+    let control = prospect_core::jobs::JobControl::new("municipios");
+    let client = prospect_core::sources::GovernmentClient::new();
+    let mut official = Vec::new();
+    let mut local = Vec::new();
+    let mut error = None;
+    for code in entities {
+        let fetched = match &client {
+            Ok(client) => client
+                .municipalities(&code, &control)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match fetched {
+            Ok(names) => official.extend(names),
+            Err(e) => {
+                let name = prospect_core::config::entity_name(&code).to_owned();
+                if let Ok((_, names)) = db.dimensions_for(name.clone()).await {
+                    local.extend(names);
+                }
+                error = Some(format!("{name}: {e}"));
+            }
+        }
+    }
+    MunicipioOptions {
+        names: merge_municipios(official, local),
+        error,
+    }
+}
+
+const MUNICIPIOS_SHOWN: usize = 120;
+
+#[component]
+fn MunicipiosList(mut draft: Signal<Settings>) -> Element {
+    let db = consume_context::<Services>().db;
+    let mut filter = use_signal(String::new);
+    // Memoized so that ticking a municipality does not download the catalog again.
+    let entities = use_memo(move || draft.read().entities.clone());
+    let mut options = use_resource(move || load_municipios(db.clone(), entities.read().clone()));
+    if *options.state().read() == UseResourceState::Pending {
+        return rsx! {
+            p { class: "muted small", role: "status", "Cargando municipios del INEGI…" }
+        };
+    }
+    let loaded = options.read().clone().unwrap_or_default();
+    let selected = draft.read().offer_municipios.clone();
+    let matches = matching_municipios(&loaded.names, &filter.read());
+    let hidden = matches.len().saturating_sub(MUNICIPIOS_SHOWN);
+    rsx! {
+        if let Some(error) = &loaded.error {
+            div { class: "st-muni-error", role: "alert",
+                span {
+                    "No se pudo consultar el catálogo del INEGI. "
+                    if !loaded.names.is_empty() {
+                        "La lista puede estar incompleta. "
+                    }
+                    "({error})"
+                }
+                button {
+                    class: "button secondary compact",
+                    r#type: "button",
+                    onclick: move |_| options.restart(),
+                    "Reintentar"
+                }
+            }
+        }
+        if !loaded.names.is_empty() {
+            TextEntry {
+                kind: "search",
+                class: "st-muni-search",
+                label: "Buscar municipio",
+                initial: filter.peek().clone(),
+                placeholder: "Buscar municipio…",
+                oninput: move |e: FormEvent| filter.set(e.value()),
+            }
+            if matches.is_empty() {
+                span { class: "muted small", "Ningún municipio coincide con tu búsqueda." }
+            } else {
+                div { class: "st-checklist", role: "group", aria_label: "Municipios",
+                    for m in matches.into_iter().take(MUNICIPIOS_SHOWN).cloned() {
+                        {
+                            let checked = selected.contains(&m);
+                            let name = m.clone();
+                            rsx! {
+                                label { key: "{m}", class: "st-check",
+                                    input {
+                                        r#type: "checkbox",
+                                        checked,
+                                        onchange: move |e| {
+                                            let mut d = draft.write();
+                                            if e.checked() {
+                                                if !d.offer_municipios.contains(&name) {
+                                                    d.offer_municipios.push(name.clone());
+                                                }
+                                            } else {
+                                                d.offer_municipios.retain(|x| *x != name);
+                                            }
+                                        },
+                                    }
+                                    span { "{m}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if hidden > 0 {
+                span { class: "muted small", "Hay {hidden} más. Escribe para encontrarlos." }
+            }
+        }
+    }
+}
+
 /// "Mi oferta": what the user sells, which giros to download and how to score fit.
 #[component]
 fn OfferBlock(mut draft: Signal<Settings>) -> Element {
     let mut search = use_signal(String::new);
-    let mut scian = use_signal(String::new);
-    let mut scian_error = use_signal(String::new);
     let snapshot = draft.read().clone();
+    let mut sector = use_signal(|| {
+        snapshot
+            .offer_giros
+            .iter()
+            .find_map(|c| prospect_core::catalog::sector_of(c))
+            .map(|s| s.id.to_owned())
+            .unwrap_or_default()
+    });
+    let sector_id = sector.read().clone();
+    let current_sector = prospect_core::catalog::SECTORS
+        .iter()
+        .find(|s| s.id == sector_id);
+    let presets = if current_sector.is_some() {
+        prospect_core::catalog::presets_in(&sector_id)
+    } else {
+        Vec::new()
+    };
+    let whole = current_sector
+        .map(|s| {
+            s.codes
+                .iter()
+                .all(|c| snapshot.offer_giros.iter().any(|g| g == c))
+        })
+        .unwrap_or(false);
     let query = search.read().clone();
     let matches: Vec<(&'static str, &'static str)> = if query.trim().is_empty() {
         Vec::new()
@@ -671,6 +883,11 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
             .take(6)
             .map(|p| (p.code, p.name))
             .collect()
+    };
+    let threshold = match snapshot.fit_threshold {
+        ..=34 => "30",
+        35..=49 => "40",
+        _ => "60",
     };
     rsx! {
         div { class: "st-block st-offer",
@@ -691,10 +908,69 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                 }
                 div { class: "st-offer-wide st-offer-giros",
                     label {
-                        "Giros"
+                        "Giros: ¿a qué tipo de negocios vendes?"
+                        select {
+                            value: sector_id.clone(),
+                            onchange: move |e| sector.set(e.value()),
+                            option { value: "", "Elige un sector…" }
+                            for s in prospect_core::catalog::SECTORS.iter() {
+                                option { key: "{s.id}", value: s.id, selected: sector_id == s.id, "{s.name}" }
+                            }
+                        }
+                    }
+                    if let Some(s) = current_sector {
+                        div { class: "st-checklist", role: "group", aria_label: "Giros del sector",
+                            label { class: "st-check st-check-all",
+                                input {
+                                    r#type: "checkbox",
+                                    checked: whole,
+                                    onchange: move |e| {
+                                        let mut d = draft.write();
+                                        for code in s.codes {
+                                            if e.checked() {
+                                                if !d.offer_giros.iter().any(|c| c == code) {
+                                                    d.offer_giros.push((*code).to_owned());
+                                                }
+                                            } else {
+                                                d.offer_giros.retain(|c| c != code);
+                                            }
+                                        }
+                                    },
+                                }
+                                strong { "Todo el sector" }
+                            }
+                            for p in presets {
+                                {
+                                    let code = p.code;
+                                    let checked = snapshot.offer_giros.iter().any(|c| c == code);
+                                    rsx! {
+                                        label { key: "{code}", class: "st-check",
+                                            input {
+                                                r#type: "checkbox",
+                                                checked,
+                                                onchange: move |e| {
+                                                    let mut d = draft.write();
+                                                    if e.checked() {
+                                                        if !d.offer_giros.iter().any(|c| c == code) {
+                                                            d.offer_giros.push(code.to_owned());
+                                                        }
+                                                    } else {
+                                                        d.offer_giros.retain(|c| c != code);
+                                                    }
+                                                },
+                                            }
+                                            span { "{p.name}" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    label {
+                        "O busca un giro por nombre"
                         TextEntry {
                             initial: query.clone(),
-                            placeholder: "Busca un giro: dentista, taller, restaurante…",
+                            placeholder: "Ej. dentista, taller, restaurante…",
                             oninput: move |e: FormEvent| search.set(e.value()),
                         }
                     }
@@ -714,7 +990,6 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                                             search.set(String::new());
                                         },
                                         span { "{name}" }
-                                        span { class: "muted small", "{code}" }
                                     }
                                 }
                             }
@@ -732,7 +1007,7 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                                         span { key: "{code}", class: "st-chip st-offer-chip",
                                             "{name}"
                                             button {
-                                                class: "st-icon-btn",
+                                                class: "st-chip-remove",
                                                 r#type: "button",
                                                 aria_label: format!("Quitar {name}"),
                                                 onclick: move |_| draft.write().offer_giros.retain(|c| *c != remove),
@@ -743,43 +1018,6 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                                 }
                             }
                         }
-                    }
-                    div { class: "st-offer-scian",
-                        label {
-                            "Agregar código SCIAN"
-                            TextEntry {
-                                initial: scian.read().clone(),
-                                placeholder: "2, 3, 4 o 6 dígitos",
-                                inputmode: "numeric",
-                                oninput: move |e: FormEvent| {
-                                    scian.set(e.value());
-                                    scian_error.set(String::new());
-                                },
-                            }
-                        }
-                        button {
-                            class: "button secondary compact",
-                            r#type: "button",
-                            onclick: move |_| {
-                                let code = scian.peek().trim().to_owned();
-                                match prospect_core::updates::split_scian(&code) {
-                                    Ok(_) => {
-                                        let mut d = draft.write();
-                                        if !d.offer_giros.contains(&code) {
-                                            d.offer_giros.push(code);
-                                        }
-                                        drop(d);
-                                        scian.set(String::new());
-                                        scian_error.set(String::new());
-                                    }
-                                    Err(e) => scian_error.set(e.to_string()),
-                                }
-                            },
-                            "Agregar"
-                        }
-                    }
-                    if !scian_error.read().is_empty() {
-                        p { class: "error small", role: "alert", "{scian_error}" }
                     }
                 }
                 label {
@@ -793,31 +1031,20 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                     }
                 }
                 label {
-                    "Calificación mínima para contactar"
-                    TextEntry {
-                        kind: "number",
-                        inputmode: "numeric",
-                        initial: snapshot.fit_threshold.to_string(),
-                        oninput: move |e: FormEvent| if let Ok(v) = e.value().trim().parse::<i64>() {
-                            draft.write().fit_threshold = v.clamp(0, 100);
+                    "¿Cuántos negocios quieres ver?"
+                    select {
+                        value: threshold,
+                        onchange: move |e| {
+                            if let Ok(v) = e.value().parse::<i64>() {
+                                draft.write().fit_threshold = v;
+                            }
                         },
+                        option { value: "30", selected: threshold == "30", "Más negocios (30)" }
+                        option { value: "40", selected: threshold == "40", "Equilibrado (40)" }
+                        option { value: "60", selected: threshold == "60", "Sólo los mejores (60)" }
                     }
                 }
-                label { class: "st-offer-wide",
-                    "Municipios preferidos (opcional)"
-                    TextEntry {
-                        initial: snapshot.offer_municipios.join(", "),
-                        placeholder: "Ej. Monterrey, San Pedro Garza García",
-                        oninput: move |e: FormEvent| {
-                            draft.write().offer_municipios = e
-                                .value()
-                                .split(',')
-                                .map(|m| m.trim().to_owned())
-                                .filter(|m| !m.is_empty())
-                                .collect();
-                        },
-                    }
-                }
+                MunicipiosPicker { draft }
             }
         }
     }
@@ -1064,10 +1291,8 @@ fn MobileSettings(mut draft: Signal<Settings>) -> Element {
                                     label { "Nombre completo" TextEntry { initial: draft.read().owner_name.clone(), oninput: move |e: FormEvent| draft.write().owner_name = e.value() } }
                                     label { "Número WhatsApp" TextEntry { initial: draft.read().owner_whatsapp.clone(), oninput: move |e: FormEvent| draft.write().owner_whatsapp = e.value() } }
                                 }
-                                label { "Diferenciador" TextEntry { multiline: true, initial: draft.read().owner_credential.clone(), oninput: move |e: FormEvent| draft.write().owner_credential = e.value() } }
-                                label { "Portafolio" TextEntry { kind: "url", initial: draft.read().owner_portfolio.clone(), placeholder: "https://github.com/usuario", oninput: move |e: FormEvent| draft.write().owner_portfolio = e.value() } }
-                                label { "LinkedIn" TextEntry { kind: "url", initial: draft.read().owner_linkedin.clone(), placeholder: "https://linkedin.com/in/usuario", oninput: move |e: FormEvent| draft.write().owner_linkedin = e.value() } }
-                                label { "Página web" TextEntry { kind: "url", initial: draft.read().owner_website.clone(), placeholder: "https://tusitio.com", oninput: move |e: FormEvent| draft.write().owner_website = e.value() } }
+                                label { "¿Qué problema resuelves?" TextEntry { multiline: true, initial: draft.read().owner_credential.clone(), placeholder: "Ej. Te ayudo a recibir más clientes por WhatsApp", oninput: move |e: FormEvent| draft.write().owner_credential = e.value() } }
+                                LinksEditor { draft }
                             }
                             label {
                                 hidden: page != Destination::Appearance,
@@ -1246,6 +1471,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn municipios_merge_and_filter_ignore_accents() {
+        let merged = merge_municipios(
+            vec!["Querétaro".into(), "Corregidora".into()],
+            vec!["QUERETARO".into(), "El Marqués".into()],
+        );
+        assert_eq!(merged, ["Corregidora", "El Marqués", "Querétaro"]);
+        assert_eq!(matching_municipios(&merged, " marques "), ["El Marqués"]);
+        assert_eq!(matching_municipios(&merged, "").len(), 3);
+    }
+
     #[derive(Clone, Copy, PartialEq, Props)]
     struct ProfileToggleProbeProps {
         initial_open: bool,
@@ -1289,6 +1525,8 @@ mod tests {
         assert!(open_html.contains("class=\"panel st-profile\""));
         assert!(open_html.contains("aria-expanded=\"true\""));
         assert!(open_html.contains("Ocultar perfil"));
+        assert!(open_html.contains("Elegir municipios"));
+        assert!(!open_html.contains("Cargando municipios"));
         assert!(open_html.contains("M3.5 10L8 5.5 12.5 10"));
 
         let mut collapsed = VirtualDom::new_with_props(

@@ -21,13 +21,23 @@ Everything runs on your computer. No server, no subscription, and the app never 
 
 ## Getting started
 
-1. **Get a DENUE token** (free; your key to query INEGI): [DENUE API](https://www.inegi.org.mx/servicios/api_denue.html). The app asks for it on launch.
-2. **Ajustes (Settings) → Mi oferta:** write what you sell, search and pick the industries you sell to (or enter a SCIAN code), the signal type you care about, the minimum score and preferred municipalities.
-3. **Pick states and size** of the businesses you want.
-4. **Negocios → "Actualizar mi lista":** downloads from DENUE only the industries you chose. At least one industry is required.
-5. **Review websites:** the app checks each business's site for signals (no site, no HTTPS, no WhatsApp, no email).
-6. **Hoy (Today):** contact the top of the list, mark the result and use **Seguimientos** (Pendientes / Respondieron).
-7. **Export to Excel** whenever you need it.
+On first launch, a 6-step guided setup walks you through the app. To skip it for now, click **Saltar por ahora** (Skip for now): the app uses default values and does not show the setup again.
+
+1. **DENUE token:** paste your token in the step's field. If you don't have one yet, an animated guide shows you how to request it for free at [DENUE API](https://www.inegi.org.mx/servicios/api_denue.html). The token arrives by email. (On the first screen you can also choose "Cargar respaldo" (Load backup) if you already have a `.zip`.)
+2. **States where you sell:** choose one or more states. The app downloads businesses from them.
+3. **Business size:** tick the employee ranges you want, from 0-5 up to 251 or more.
+4. **Industries (giros):** choose a sector and tick the industries from the list. You can add several sectors, or tick **Todo el sector** (the whole sector). At least one industry is required.
+5. **Your offer:** write what you sell, what problem you solve (optional), your name, your WhatsApp (optional) and the signal type you care about.
+6. **Done:** review the summary and choose how often your list updates automatically: **Sólo manual** (manual only), **Cada semana** (weekly) or **Cada mes** (monthly). Click **Descargar mis negocios** (Download my businesses): the app downloads the states you chose and opens **Negocios**.
+
+After the setup:
+
+- **Negocios → "Actualizar mi lista":** download your industries and states from DENUE again whenever you want.
+- **Review websites:** the app checks each business's site for signals (no site, no HTTPS, no WhatsApp, no email).
+- **Hoy (Today):** contact the top of the list, mark the result and use **Seguimientos** (Pendientes / Respondieron).
+- **Export to Excel** whenever you need it.
+
+Everything from the setup can be changed later in **Ajustes (Settings) → Mi oferta**. There, industries are chosen by sector with checkboxes, preferred municipalities are picked from those in your database, and **Tus enlaces** (Your links) is a generic list of links (it replaces Portafolio, LinkedIn and Página web). **¿Qué problema resuelves?** (What problem do you solve?) replaces "Diferenciador". **¿Cuántos negocios quieres ver?** (How many businesses do you want to see?) offers Más negocios (30), Equilibrado (40) or Sólo los mejores (60).
 
 The interface is in Spanish.
 
