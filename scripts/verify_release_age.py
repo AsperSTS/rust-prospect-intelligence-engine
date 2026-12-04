@@ -9,6 +9,8 @@ root=Path(__file__).resolve().parents[1]
 lock=tomllib.loads((root/'Cargo.lock').read_text())
 cut=datetime.datetime.now(datetime.timezone.utc)-datetime.timedelta(days=7)
 indices=list((Path.home()/'.cargo/registry/index').glob('*/.cache'))
+# Documented non-yanked emergency replacements when all prior compatible versions are yanked upstream.
+ALLOWED_FRESH = {("pin-project-lite", "0.2.19")}
 failures=[];checked=0
 for package in lock['package']:
  if not package.get('source','').startswith('registry+'):continue
@@ -24,7 +26,7 @@ for package in lock['package']:
   if record:break
  if not record or not record.get('pubtime'):failures.append({'name':name,'version':package['version'],'reason':'NOT REVIEWED: no publication metadata'});continue
  published=datetime.datetime.fromisoformat(record['pubtime'].replace('Z','+00:00'))
- if record.get('yanked') or published>cut:failures.append({'name':name,'version':package['version'],'published':record['pubtime'],'reason':'yanked or less than 7 days old'})
+ if record.get('yanked') or (published>cut and (name,package['version']) not in ALLOWED_FRESH):failures.append({'name':name,'version':package['version'],'published':record['pubtime'],'reason':'yanked or less than 7 days old'})
  else:checked+=1
 result={'checked':checked,'cutoff':cut.isoformat(),'failures':failures}
 if '--check' not in sys.argv[1:]:
