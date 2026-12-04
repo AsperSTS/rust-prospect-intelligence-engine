@@ -11,7 +11,10 @@ use dioxus::prelude::*;
 use prospect_core::{
     AppPaths, Settings,
     catalog::{self, SECTORS, fold},
-    config::{AutoUpdatePeriod, ENTITIES, OFFER_SIGNAL_PACKS},
+    config::{
+        AutoUpdatePeriod, ENTITIES, OFFER_CHANNEL_OPTIONS, OFFER_MATURITY_OPTIONS,
+        OFFER_SIGNAL_PACKS, OFFER_STRUCTURE_OPTIONS, OFFER_WEB_OPTIONS,
+    },
     jobs::JobControl,
     messages::{offer_message_previews, set_offer_whatsapp},
     sources::GovernmentClient,
@@ -81,9 +84,15 @@ pub(crate) struct WizardChoices {
     pub name: String,
     pub whatsapp: String,
     pub signals: String,
+    pub maturity: String,
+    pub web: String,
+    pub channel: String,
+    pub structure: String,
+    pub radius_km: f64,
     pub message: MessageChoice,
     pub custom_message: String,
     pub period: AutoUpdatePeriod,
+    pub user_location: Option<(f64, f64)>,
 }
 
 impl Default for WizardChoices {
@@ -98,10 +107,31 @@ impl Default for WizardChoices {
             name: String::new(),
             whatsapp: String::new(),
             signals: OFFER_SIGNAL_PACKS[0].0.to_owned(),
+            maturity: "any".into(),
+            web: "any".into(),
+            channel: "any".into(),
+            structure: "any".into(),
+            radius_km: 10.0,
             message: MessageChoice::Vary,
             custom_message: MESSAGE_STARTER.to_owned(),
             period: AutoUpdatePeriod::Disabled,
+            user_location: None,
         }
+    }
+}
+
+/// Extracts up to 10 ASCII digits from a phone string.
+pub(crate) fn phone_digits(raw: &str) -> String {
+    raw.chars().filter(char::is_ascii_digit).take(10).collect()
+}
+
+/// Formats up to 10 Mexican phone digits as `XXX-XXX-XXXX`.
+pub(crate) fn format_mx_phone(raw: &str) -> String {
+    let d = phone_digits(raw);
+    match d.len() {
+        0..=3 => d,
+        4..=6 => format!("{}-{}", &d[..3], &d[3..]),
+        _ => format!("{}-{}-{}", &d[..3], &d[3..6], &d[6..]),
     }
 }
 
@@ -112,7 +142,12 @@ pub(crate) fn step_valid(step: usize, c: &WizardChoices) -> bool {
         MUNICIPIOS_STEP => municipio_names(c).len() <= MAX_MUNICIPIOS,
         4 => !c.estratos.is_empty(),
         5 => !c.giros.is_empty(),
-        6 => !c.name.trim().is_empty(),
+        6 => {
+            let digits = phone_digits(&c.whatsapp);
+            !c.name.trim().is_empty()
+                && !c.offer_text.trim().is_empty()
+                && (digits.is_empty() || digits.len() == 10)
+        }
         MESSAGE_STEP if c.message == MessageChoice::Custom => {
             (1..=MAX_MESSAGE).contains(&c.custom_message.trim().chars().count())
         }
@@ -164,7 +199,13 @@ pub(crate) fn apply_choices(mut base: Settings, c: &WizardChoices) -> Result<Set
     apply_offer(&mut base, c);
     base.offer_municipios = municipio_names(c);
     base.offer_signals = c.signals.clone();
+    base.offer_maturity = c.maturity.clone();
+    base.offer_web = c.web.clone();
+    base.offer_channel = c.channel.clone();
+    base.offer_structure = c.structure.clone();
+    base.offer_radius_km = c.radius_km;
     base.auto_update_period = c.period;
+    base.set_user_location(c.user_location);
     base.profile = "mi_oferta".into();
     base.advanced_mode = false;
     base.setup_done = true;
@@ -515,6 +556,34 @@ fn MunicipiosView(
                 }
             }
         }
+        details { class: "wz-group",
+            summary { class: "wz-label",
+                if let Some((lat, lon)) = choices.read().user_location {
+                    "Tu ubicación en el mapa (opcional): {lat:.4}, {lon:.4}"
+                } else {
+                    "Marcar tu ubicación en el mapa (opcional, para ver negocios cerca de ti)"
+                }
+            }
+            if let Some(services) = try_consume_context::<Services>() {
+                div { style: "height: 240px; margin-top: 8px;",
+                    crate::mapview::LocationPicker {
+                        home: services.db.paths.home,
+                        lat: choices.read().user_location.map(|p| p.0),
+                        lon: choices.read().user_location.map(|p| p.1),
+                        center_hint: prospect_core::maps::MEXICO_CITY,
+                        on_pick: move |(lat, lon)| choices.with_mut(|c| c.user_location = Some((lat, lon))),
+                    }
+                }
+            }
+            if choices.read().user_location.is_some() {
+                button {
+                    r#type: "button",
+                    class: "link-button small",
+                    onclick: move |_| choices.with_mut(|c| c.user_location = None),
+                    "Quitar ubicación"
+                }
+            }
+        }
     }
 }
 
@@ -522,16 +591,57 @@ fn MunicipiosView(
 fn SizeStep(choices: Signal<WizardChoices>) -> Element {
     let mut choices = choices;
     let chosen = choices.read().estratos.clone();
+    let all_codes: [&str; 7] = ["1", "2", "3", "4", "5", "6", "7"];
+    let small_codes: [&str; 3] = ["1", "2", "3"];
+    let medium_codes: [&str; 3] = ["4", "5", "6"];
+    let large_codes: [&str; 1] = ["7"];
+    let all_selected = all_codes.iter().all(|c| chosen.iter().any(|x| x == c));
+    let small_selected = small_codes.iter().all(|c| chosen.iter().any(|x| x == c));
+    let medium_selected = medium_codes.iter().all(|c| chosen.iter().any(|x| x == c));
+    let large_selected = large_codes.iter().all(|c| chosen.iter().any(|x| x == c));
     rsx! {
         StepTitle {
-            title: "¿Qué tamaño de negocio buscas?",
-            help: "Según su número de empleados. Marca todos los que te sirvan.",
+            title: "Tamaño de empresa",
+            help: "Usa un atajo o elige los rangos de empleados que buscas.",
         }
-        div { class: "wz-grid", role: "group", aria_label: "Tamaños de negocio",
+        div { class: "wz-preset-bar", role: "group", aria_label: "Atajos de tamaño",
+            button {
+                r#type: "button",
+                class: if all_selected { "wz-pill active" } else { "wz-pill" },
+                onclick: move |_| choices.with_mut(|c| set_all(&mut c.estratos, &all_codes, !all_selected)),
+                "Todos (0 a 251+)"
+            }
+            button {
+                r#type: "button",
+                class: if small_selected { "wz-pill active" } else { "wz-pill" },
+                onclick: move |_| choices.with_mut(|c| set_all(&mut c.estratos, &small_codes, !small_selected)),
+                "Chicos (0–30)"
+            }
+            button {
+                r#type: "button",
+                class: if medium_selected { "wz-pill active" } else { "wz-pill" },
+                onclick: move |_| choices.with_mut(|c| set_all(&mut c.estratos, &medium_codes, !medium_selected)),
+                "Medianos (31–250)"
+            }
+            button {
+                r#type: "button",
+                class: if large_selected { "wz-pill active" } else { "wz-pill" },
+                onclick: move |_| choices.with_mut(|c| set_all(&mut c.estratos, &large_codes, !large_selected)),
+                "Grandes (251+)"
+            }
+        }
+        p { class: "wz-count",
+            if chosen.is_empty() {
+                "Obligatorio: elige al menos un rango para continuar."
+            } else {
+                "Seleccionados: {chosen.len()} de 7 rangos"
+            }
+        }
+        div { class: "wz-grid wz-size-grid", role: "group", aria_label: "Tamaños de negocio",
             for (code , range , kind) in SIZES {
                 Card {
                     key: "{code}",
-                    title: format!("{range} personas"),
+                    title: format!("{range} empleados"),
                     detail: kind,
                     checked: chosen.iter().any(|c| c == code),
                     on_select: move |()| choices.with_mut(|c| toggle(&mut c.estratos, code)),
@@ -544,33 +654,40 @@ fn SizeStep(choices: Signal<WizardChoices>) -> Element {
 #[component]
 fn GirosStep(choices: Signal<WizardChoices>) -> Element {
     let mut choices = choices;
-    let mut sector = use_signal(|| SECTORS[0].id.to_owned());
-    let current = SECTORS
-        .iter()
-        .find(|s| s.id == *sector.read())
-        .unwrap_or(&SECTORS[0]);
-    let presets = catalog::presets_in(current.id);
+    let mut blocks = use_signal(|| vec![SECTORS[0].id.to_owned()]);
     let chosen = choices.read().giros.clone();
-    let whole = current
-        .codes
+    let all_codes = catalog::all_sector_codes();
+    let all_giros = all_codes
         .iter()
         .all(|code| chosen.iter().any(|c| c == code));
+    let current_blocks = blocks.read().clone();
+    let can_add = current_blocks.len() < SECTORS.len();
     rsx! {
         StepTitle {
-            title: "¿A qué giros les vendes?",
-            help: "Elige un sector y marca los giros. Puedes sumar varios sectores.",
+            title: "Giros de tu interés",
+            help: "Elige uno o varios giros. Puedes agregar más bloques o marcar todos los giros en un clic.",
         }
-        label { class: "wz-label", r#for: "wizard-sector", "Sector" }
-        select {
-            id: "wizard-sector",
-            value: "{sector}",
-            onchange: move |e| sector.set(e.value()),
-            for s in SECTORS {
-                option { key: "{s.id}", value: s.id, selected: s.id == current.id, "{s.name}" }
+        div { class: "wz-preset-bar", role: "group", aria_label: "Atajos de giros",
+            button {
+                r#type: "button",
+                class: if all_giros { "wz-pill wz-pill-all active" } else { "wz-pill wz-pill-all" },
+                onclick: move |_| {
+                    let codes = catalog::all_sector_codes();
+                    choices.with_mut(|c| set_all(&mut c.giros, &codes, !all_giros));
+                },
+                if all_giros { "Quitar todos los giros" } else { "Todos los giros" }
+            }
+            if !chosen.is_empty() {
+                button {
+                    r#type: "button",
+                    class: "wz-pill",
+                    onclick: move |_| choices.with_mut(|c| c.giros.clear()),
+                    "Limpiar ({chosen.len()})"
+                }
             }
         }
         if chosen.is_empty() {
-            p { class: "wz-count", "Aún no eliges ningún giro." }
+            p { class: "wz-count", "Obligatorio: elige al menos un giro para continuar." }
         } else {
             div { class: "wz-chips", role: "group", aria_label: "Giros elegidos",
                 for code in chosen.iter().cloned() {
@@ -588,19 +705,116 @@ fn GirosStep(choices: Signal<WizardChoices>) -> Element {
                 }
             }
         }
-        div { class: "wz-grid wide", role: "group", aria_label: "Giros del sector",
-            Card {
-                title: "Todo el sector",
-                checked: whole,
-                on_select: move |()| choices.with_mut(|c| set_all(&mut c.giros, current.codes, !whole)),
-            }
-            for p in presets {
-                Card {
-                    key: "{p.code}",
-                    title: p.name,
-                    checked: chosen.iter().any(|c| c == p.code),
-                    on_select: move |()| choices.with_mut(|c| toggle(&mut c.giros, p.code)),
+        for (idx, block_id) in current_blocks.iter().cloned().enumerate() {
+            {
+                let current = SECTORS
+                    .iter()
+                    .find(|s| s.id == block_id)
+                    .unwrap_or(&SECTORS[0]);
+                let presets = catalog::presets_in(current.id);
+                let preset_codes: Vec<&'static str> = presets.iter().map(|p| p.code).collect();
+                let whole = current
+                    .codes
+                    .iter()
+                    .all(|code| chosen.iter().any(|c| c == code));
+                let show_remove = current_blocks.len() > 1;
+                rsx! {
+                    div { key: "block-{idx}-{block_id}", class: "wz-giro-block",
+                        div { class: "wz-giro-block-head",
+                            label { class: "wz-label", r#for: "wizard-giro-{idx}", "Giro {idx + 1}" }
+                            if show_remove {
+                                button {
+                                    r#type: "button",
+                                    class: "link-button small",
+                                    onclick: move |_| {
+                                        blocks.with_mut(|b| {
+                                            if idx < b.len() && b.len() > 1 {
+                                                b.remove(idx);
+                                            }
+                                        });
+                                    },
+                                    "Quitar bloque"
+                                }
+                            }
+                        }
+                        select {
+                            id: "wizard-giro-{idx}",
+                            value: "{current.id}",
+                            onchange: move |e| {
+                                let next = e.value();
+                                blocks.with_mut(|b| {
+                                    if let Some(slot) = b.get_mut(idx) {
+                                        *slot = next;
+                                    }
+                                });
+                            },
+                            for s in SECTORS {
+                                option { key: "{s.id}", value: s.id, selected: s.id == current.id, "{s.name}" }
+                            }
+                        }
+                        div { class: "wz-grid wide", role: "group", aria_label: "Subcategorías de {current.name}",
+                            Card {
+                                title: "Todo este giro",
+                                checked: whole,
+                                on_select: {
+                                    let p_codes = preset_codes.clone();
+                                    move |()| {
+                                        choices.with_mut(|c| {
+                                            for p in &p_codes {
+                                                c.giros.retain(|g| g != p);
+                                            }
+                                            set_all(&mut c.giros, current.codes, !whole);
+                                        });
+                                    }
+                                },
+                            }
+                            for p in presets {
+                                {
+                                    let p_code = p.code;
+                                    let is_checked = whole || chosen.iter().any(|c| c == p_code);
+                                    let p_codes = preset_codes.clone();
+                                    rsx! {
+                                        Card {
+                                            key: "{p_code}",
+                                            title: p.name,
+                                            checked: is_checked,
+                                            on_select: move |()| {
+                                                choices.with_mut(|c| {
+                                                    if whole {
+                                                        set_all(&mut c.giros, current.codes, false);
+                                                        for other in &p_codes {
+                                                            if *other != p_code && !c.giros.iter().any(|g| g == other) {
+                                                                c.giros.push((*other).to_owned());
+                                                            }
+                                                        }
+                                                    } else {
+                                                        toggle(&mut c.giros, p_code);
+                                                    }
+                                                });
+                                            },
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
+        if can_add {
+            button {
+                r#type: "button",
+                class: "button secondary",
+                onclick: move |_| {
+                    blocks.with_mut(|b| {
+                        let next = SECTORS
+                            .iter()
+                            .find(|s| !b.iter().any(|id| id == s.id))
+                            .unwrap_or(&SECTORS[0]);
+                        b.push(next.id.to_owned());
+                    });
+                },
+                "+ Agregar otro giro"
             }
         }
     }
@@ -610,54 +824,138 @@ fn GirosStep(choices: Signal<WizardChoices>) -> Element {
 fn OfferStep(choices: Signal<WizardChoices>) -> Element {
     let mut choices = choices;
     let c = choices.read().clone();
+    let offer_empty = c.offer_text.trim().is_empty();
+    let name_empty = c.name.trim().is_empty();
+    let wa_digits = phone_digits(&c.whatsapp);
+    let wa_invalid = !wa_digits.is_empty() && wa_digits.len() != 10;
     rsx! {
         StepTitle {
-            title: "Tu oferta",
-            help: "Con esto preparamos tus mensajes y detectamos a quién le conviene.",
+            title: "Tu propuesta y cliente ideal",
+            help: "Con esto redactamos tus mensajes y ordenamos primero los negocios que más te convienen.",
         }
-        label { class: "wz-label", r#for: "wizard-offer", "¿Qué vendes?" }
+        label { class: "wz-label", r#for: "wizard-offer", "¿Qué ofreces? *" }
         input {
             id: "wizard-offer",
             class: "wz-input",
+            aria_required: true,
             maxlength: "300",
-            placeholder: "Ej. páginas web para negocios",
+            placeholder: "Ej. software de gestión, mantenimiento eléctrico, suministros médicos…",
             value: "{c.offer_text}",
             oninput: move |e| choices.with_mut(|c| c.offer_text = e.value()),
         }
-        label { class: "wz-label", r#for: "wizard-problem", "¿Qué problema resuelves? (opcional)" }
+        if offer_empty {
+            p { class: "wz-field-hint", "Campo obligatorio: describe brevemente tu producto o servicio." }
+        }
+        label { class: "wz-label", r#for: "wizard-problem", "Problema que ayudas a resolver (opcional)" }
         input {
             id: "wizard-problem",
             class: "wz-input",
             maxlength: "300",
-            placeholder: "Ej. muchos negocios no aparecen cuando los buscan",
+            placeholder: "Ej. ahorrar tiempo operativo, reducir fallas o conseguir más clientes",
             value: "{c.problem}",
             oninput: move |e| choices.with_mut(|c| c.problem = e.value()),
         }
         div { class: "wz-row",
             div {
-                label { class: "wz-label", r#for: "wizard-name", "Tu nombre (obligatorio)" }
+                label { class: "wz-label", r#for: "wizard-name", "Tu nombre *" }
                 input {
                     id: "wizard-name",
                     class: "wz-input",
                     aria_required: true,
                     maxlength: "200",
+                    placeholder: "Ej. Carlos Pérez",
                     value: "{c.name}",
                     oninput: move |e| choices.with_mut(|c| c.name = e.value()),
                 }
+                if name_empty {
+                    p { class: "wz-field-hint", "Obligatorio para firmar tus mensajes." }
+                }
             }
             div {
-                label { class: "wz-label", r#for: "wizard-whatsapp", "Tu WhatsApp (opcional)" }
+                label { class: "wz-label", r#for: "wizard-whatsapp", "Tu WhatsApp (10 dígitos, opcional)" }
                 input {
                     id: "wizard-whatsapp",
                     class: "wz-input",
                     r#type: "tel",
-                    maxlength: "40",
+                    inputmode: "numeric",
+                    maxlength: "12",
+                    placeholder: "551-234-5678",
                     value: "{c.whatsapp}",
-                    oninput: move |e| choices.with_mut(|c| c.whatsapp = e.value()),
+                    oninput: move |e| {
+                        let formatted = format_mx_phone(&e.value());
+                        choices.with_mut(|c| c.whatsapp = formatted);
+                    },
+                }
+                if wa_invalid {
+                    p { class: "wz-field-error", role: "alert", "Completa los 10 dígitos (formato XXX-XXX-XXXX)." }
                 }
             }
         }
-        p { class: "wz-label", id: "wizard-signals-label", "Tipo de señales" }
+        p { class: "wz-label", "¿Cómo es tu cliente ideal?" }
+        div { class: "wz-row",
+            div {
+                label { class: "wz-label", r#for: "wizard-maturity", "¿Qué antigüedad prefieres?" }
+                select {
+                    id: "wizard-maturity",
+                    value: "{c.maturity}",
+                    onchange: move |e| choices.with_mut(|c| c.maturity = e.value()),
+                    for (id, label) in OFFER_MATURITY_OPTIONS {
+                        option { key: "{id}", value: *id, selected: c.maturity == *id, "{label}" }
+                    }
+                }
+            }
+            div {
+                label { class: "wz-label", r#for: "wizard-web", "¿Tiene página web?" }
+                select {
+                    id: "wizard-web",
+                    value: "{c.web}",
+                    onchange: move |e| choices.with_mut(|c| c.web = e.value()),
+                    for (id, label) in OFFER_WEB_OPTIONS {
+                        option { key: "{id}", value: *id, selected: c.web == *id, "{label}" }
+                    }
+                }
+            }
+        }
+        div { class: "wz-row",
+            div {
+                label { class: "wz-label", r#for: "wizard-channel", "¿Cómo prefieres contactarlos?" }
+                select {
+                    id: "wizard-channel",
+                    value: "{c.channel}",
+                    onchange: move |e| choices.with_mut(|c| c.channel = e.value()),
+                    for (id, label) in OFFER_CHANNEL_OPTIONS {
+                        option { key: "{id}", value: *id, selected: c.channel == *id, "{label}" }
+                    }
+                }
+            }
+            div {
+                label { class: "wz-label", r#for: "wizard-structure", "¿Qué tipo de empresa buscas?" }
+                select {
+                    id: "wizard-structure",
+                    value: "{c.structure}",
+                    onchange: move |e| choices.with_mut(|c| c.structure = e.value()),
+                    for (id, label) in OFFER_STRUCTURE_OPTIONS {
+                        option { key: "{id}", value: *id, selected: c.structure == *id, "{label}" }
+                    }
+                }
+            }
+        }
+        label { class: "wz-label", r#for: "wizard-radius", "¿Qué tan cerca de ti?" }
+        select {
+            id: "wizard-radius",
+            value: "{c.radius_km as i64}",
+            onchange: move |e| {
+                if let Ok(v) = e.value().parse::<f64>() {
+                    choices.with_mut(|c| c.radius_km = v);
+                }
+            },
+            option { key: "0", value: "0", selected: (c.radius_km as i64) == 0, "Cualquier distancia" }
+            for km in [5, 10, 25, 50, 100] {
+                option { key: "{km}", value: "{km}", selected: (c.radius_km as i64) == km, "Hasta {km} km" }
+            }
+        }
+        p { class: "wz-label", id: "wizard-signals-label", "¿Qué quieres priorizar?" }
+        p { class: "wz-field-hint", "Si no estás seguro, deja «General — cualquier giro»." }
         div { class: "wz-grid wide", role: "radiogroup", aria_labelledby: "wizard-signals-label",
             for (id , text) in OFFER_SIGNAL_PACKS {
                 Card {
@@ -787,6 +1085,44 @@ fn message_summary(c: &WizardChoices) -> String {
 fn DoneStep(choices: Signal<WizardChoices>) -> Element {
     let mut choices = choices;
     let c = choices.read().clone();
+    let services = try_consume_context::<Services>();
+    let mut retry = use_signal(|| 0u32);
+    let entities_q = c.entities.clone();
+    let giros_q = c.giros.clone();
+    let estratos_q = c.estratos.clone();
+    let quantify = use_resource(move || {
+        let _ = retry();
+        let services = services.clone();
+        let entities = entities_q.clone();
+        let giros = giros_q.clone();
+        let estratos = estratos_q.clone();
+        async move {
+            let services = services?;
+            let token = services
+                .db
+                .paths
+                .secrets()
+                .ok()
+                .map(|s| s.denue)
+                .unwrap_or_default();
+            if token.trim().is_empty() {
+                return Some(Err(
+                    "Falta tu token DENUE para consultar el total.".to_owned()
+                ));
+            }
+            let client = match GovernmentClient::new() {
+                Ok(c) => c,
+                Err(e) => return Some(Err(e.to_string())),
+            };
+            let control = JobControl::new("Cuantificar");
+            Some(
+                client
+                    .quantify_selection(&token, &entities, &giros, &estratos, &control)
+                    .await
+                    .map_err(|e| e.to_string()),
+            )
+        }
+    });
     let states: Vec<&str> = ENTITIES
         .iter()
         .filter(|(code, _)| c.entities.iter().any(|e| e == code))
@@ -823,6 +1159,28 @@ fn DoneStep(choices: Signal<WizardChoices>) -> Element {
                     dd { "{value}" }
                 }
             }
+        }
+        match quantify.read().as_ref() {
+            None => rsx! {
+                p { class: "wz-hint", role: "status", "Consultando cuántos establecimientos hay en INEGI…" }
+            },
+            Some(None) => rsx! {},
+            Some(Some(Ok(total))) => rsx! {
+                p { class: "wz-hint", role: "status",
+                    "Hay {ui::number(*total as usize)} establecimientos en INEGI para tu selección (luego se descargan según tu límite por lote)."
+                }
+            },
+            Some(Some(Err(err))) => rsx! {
+                p { class: "wz-error", role: "alert",
+                    "No se pudo consultar el total en INEGI: {err} "
+                    button {
+                        r#type: "button",
+                        class: "link-button small",
+                        onclick: move |_| retry += 1,
+                        "Reintentar"
+                    }
+                }
+            },
         }
         p { class: "wz-label", id: "wizard-period-label", "¿Actualizar tu lista automáticamente?" }
         div { class: "wz-grid", role: "radiogroup", aria_labelledby: "wizard-period-label",
@@ -947,7 +1305,7 @@ pub(crate) fn SetupWizard() -> Element {
                             1 => rsx! {
                                 StepTitle {
                                     title: "Conecta tu token DENUE",
-                                    help: "Es la llave gratuita de INEGI para descargar negocios. Se queda en tu equipo.",
+                                    help: "Es tu llave gratuita del INEGI para descargar negocios. Todo es 100% local, sin servidores ni telemetría.",
                                 }
                                 if desktop {
                                     div { class: "onboarding-modes", role: "group", aria_label: "Cómo quieres empezar",
@@ -1141,9 +1499,15 @@ mod tests {
             name: " Ana ".into(),
             whatsapp: "5512345678".into(),
             signals: "ventas".into(),
+            maturity: "any".into(),
+            web: "any".into(),
+            channel: "any".into(),
+            structure: "any".into(),
+            radius_km: 10.0,
             message: MessageChoice::Vary,
             custom_message: MESSAGE_STARTER.into(),
             period: AutoUpdatePeriod::Weekly,
+            user_location: None,
         }
     }
 
@@ -1387,5 +1751,20 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foob"), "Zm9vYg==");
+    }
+
+    #[test]
+    fn formats_mexican_phone_to_ten_digits_and_validates_offer_step() {
+        assert_eq!(format_mx_phone("5512345678"), "551-234-5678");
+        assert_eq!(format_mx_phone("(55) 1234-567899"), "551-234-5678");
+        assert_eq!(format_mx_phone("5512"), "551-2");
+        let mut c = full();
+        c.offer_text = "   ".into();
+        assert!(!step_valid(6, &c));
+        c.offer_text = "software".into();
+        c.whatsapp = "551-23".into();
+        assert!(!step_valid(6, &c));
+        c.whatsapp = "551-234-5678".into();
+        assert!(step_valid(6, &c));
     }
 }

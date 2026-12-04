@@ -8,6 +8,7 @@ pub mod db;
 pub mod domain;
 pub mod enrich;
 pub mod groups;
+pub mod intelligence;
 pub mod jobs;
 pub mod maps;
 pub mod messages;

@@ -403,7 +403,7 @@ fn open_file(path: &std::path::Path) -> std::result::Result<(), String> {
         Err("Abre Archivos → En mi iPhone → Prospect para acceder a tus archivos".into())
     }
 }
-fn number(n: usize) -> String {
+pub(crate) fn number(n: usize) -> String {
     let chars = n.to_string().chars().rev().collect::<Vec<_>>();
     chars
         .chunks(3)
@@ -517,14 +517,33 @@ pub(crate) fn loading_screen_card(label: &'static str) -> Element {
     }
 }
 
+const LOADING_TIPS: [&str; 5] = [
+    "Consultando datos oficiales directamente en tu equipo…",
+    "Ordenando los resultados según tu oferta y municipio…",
+    "Tus notas, contactos y tokens nunca salen de tu computadora.",
+    "Puedes seguir en segundo plano o cancelar en cualquier momento.",
+    "Cada registro conserva su fuente oficial del INEGI / DENUE.",
+];
+
 #[component]
 fn JobLoadingOverlay(state: JobState, running: bool) -> Element {
     let mut ui = use_context::<UiState>();
     let heavy_label = ui.heavy_task.read().clone();
     let show_job = running && !*ui.job_minimized.read();
+    let mut tip_index = use_signal(|| 0usize);
+    use_effect(move || {
+        if !running && ui.heavy_task.read().is_none() {
+            return;
+        }
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            tip_index.with_mut(|i| *i = (*i + 1) % LOADING_TIPS.len());
+        });
+    });
     if !show_job && heavy_label.is_none() {
         return rsx! {};
     }
+    let tip = LOADING_TIPS[*tip_index.read() % LOADING_TIPS.len()];
     let title = if show_job {
         state.kind.clone()
     } else {
@@ -558,6 +577,7 @@ fn JobLoadingOverlay(state: JobState, running: bool) -> Element {
                     }
                 }
                 p { class: "loading-card-copy", "{detail}" }
+                p { class: "muted small", "{tip}" }
                 {loading_progress_bar(pct, &state.status)}
                 if show_job && state.requests > 0 {
                     p { class: "muted small", "Consultas enviadas: {state.requests}" }
@@ -1172,7 +1192,7 @@ pub fn App() -> Element {
                 div {class:"brand",img{class:"brand-icon",src:brand_icon.clone(),alt:"",aria_hidden:"true"}div{strong{"Prospect"}span{"Intelligence"}}}
                 p {class:"eyebrow", "TU MESA DE TRABAJO"}
                 nav {for (target,count)in menu{button{class:if current==target||followups_tab(target){"nav active"}else{"nav"},aria_current:if current==target||followups_tab(target){"page"}else{"false"},onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;query.write().contactable=target==Screen::Today;selected.set(String::new());},span{"{target.label()}"}if count>0{span{class:"nav-count","{number(count)}"}}}}}
-                div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "Tus datos se quedan en tu equipo"}if advanced{button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}p{class:"muted small","Fuente principal: INEGI / DENUE"}}
+                div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "100% local · sin telemetría"}if advanced{button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}button{class:"link-button small",onclick:move |_|{let mut u=ui;if let Err(e)=open_link("https://www.inegi.org.mx/servicios/api_denue.html"){u.toast.set(e);}},"Fuente: INEGI, API del DENUE"}p{class:"muted small","Análisis y puntajes propios (sin aval de INEGI)."}}
             }
             main {class:"main",
                 header {class:"topbar",div{p{class:"eyebrow","PROSPECCIÓN Y NEGOCIO"}h1{"{current.label()}"}p{class:"muted small","{prospect_core::config::today()} · Una próxima acción clara."}}
@@ -1715,7 +1735,7 @@ fn map_link(lat: f64, lon: f64) -> Option<String> {
         return None;
     }
     Some(format!(
-        "https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map=16/{lat:.6}/{lon:.6}"
+        "https://www.google.com/maps/search/?api=1&query={lat:.6},{lon:.6}"
     ))
 }
 #[component]
@@ -2223,7 +2243,7 @@ mod review_tests {
             assert!(map_link(lat, lon).is_none());
         }
         let external = map_link(19.0433, -98.2019).unwrap();
-        assert!(external.starts_with("https://www.openstreetmap.org/?"));
+        assert!(external.starts_with("https://www.google.com/maps/search/?api=1&query="));
     }
     #[test]
     fn formats_official_numeric_strings_without_float_rounding() {

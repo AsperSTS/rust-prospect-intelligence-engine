@@ -504,6 +504,33 @@ fn image_url(bytes: &[u8]) -> String {
 const PARALLEL: usize = 4;
 static DOWNLOADS: Semaphore = Semaphore::const_new(PARALLEL);
 
+const DEFAULT_TILE_URL: &str = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+
+/// Validates and formats a tile URL template, rejecting non-HTTPS or malformed patterns.
+pub(crate) fn format_tile_url(template: &str, (z, x, y): TileKey) -> crate::Result<String> {
+    let trimmed = template.trim();
+    if !trimmed.starts_with("https://")
+        || trimmed.contains(char::is_whitespace)
+        || trimmed.contains('@')
+        || !trimmed.contains("{z}")
+        || !trimmed.contains("{x}")
+        || !trimmed.contains("{y}")
+    {
+        return Err(crate::invalid("Plantilla de mapa inválida"));
+    }
+    Ok(trimmed
+        .replace("{z}", &z.to_string())
+        .replace("{x}", &x.to_string())
+        .replace("{y}", &y.to_string()))
+}
+
+fn tile_url(key: TileKey) -> crate::Result<String> {
+    match std::env::var("PROSPECT_TILE_URL") {
+        Ok(custom) if !custom.trim().is_empty() => format_tile_url(&custom, key),
+        _ => format_tile_url(DEFAULT_TILE_URL, key),
+    }
+}
+
 fn client() -> crate::Result<reqwest::Client> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
@@ -513,7 +540,7 @@ fn client() -> crate::Result<reqwest::Client> {
         .user_agent(concat!(
             "ProspectIntelligence/",
             env!("CARGO_PKG_VERSION"),
-            " personal desktop map"
+            " (+https://github.com/AsperSTS/rust-prospect-intelligence-engine)"
         ))
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
@@ -539,8 +566,9 @@ async fn download(client: &reqwest::Client, (z, x, y): TileKey) -> crate::Result
         .acquire()
         .await
         .map_err(|_| crate::invalid("No se pudo iniciar el mapa"))?;
+    let url = tile_url((z, x, y))?;
     let response = client
-        .get(format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"))
+        .get(url)
         .send()
         .await
         .map_err(|_| crate::invalid("Mapa no disponible. Revisa tu conexión y vuelve a intentar."))?
@@ -856,5 +884,15 @@ mod tests {
         assert!(got[0].1.starts_with("data:image/png;base64,iVBORw0KGgo"));
         assert_eq!(image_url(b"Ma"), "data:image/png;base64,TWE=");
         assert_eq!(image_url(b"M"), "data:image/png;base64,TQ==");
+    }
+    #[test]
+    fn validates_and_formats_tile_url_templates() {
+        assert_eq!(
+            format_tile_url(DEFAULT_TILE_URL, (12, 1, 2)).unwrap(),
+            "https://tile.openstreetmap.org/12/1/2.png"
+        );
+        assert!(format_tile_url("http://insecure/{z}/{x}/{y}.png", (1, 0, 0)).is_err());
+        assert!(format_tile_url("https://user@host/{z}/{x}/{y}.png", (1, 0, 0)).is_err());
+        assert!(format_tile_url("https://missing-placeholders/{z}/{x}.png", (1, 0, 0)).is_err());
     }
 }

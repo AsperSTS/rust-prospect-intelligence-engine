@@ -461,12 +461,16 @@ fn ProfilePanel(
                         }
                     }
                     label {
-                        "Número WhatsApp"
-                        TextEntry {
-                            initial: snapshot.owner_whatsapp.clone(),
-                            placeholder: "10 dígitos",
-                            inputmode: "tel",
-                            oninput: move |e: FormEvent| draft.write().owner_whatsapp = e.value(),
+                        "Número WhatsApp (10 dígitos)"
+                        input {
+                            r#type: "tel",
+                            inputmode: "numeric",
+                            maxlength: "12",
+                            placeholder: "551-234-5678",
+                            value: "{snapshot.owner_whatsapp}",
+                            oninput: move |e: FormEvent| {
+                                draft.write().owner_whatsapp = crate::wizard::format_mx_phone(&e.value());
+                            },
                         }
                     }
                     LinksEditor { draft }
@@ -849,30 +853,26 @@ fn MunicipiosList(mut draft: Signal<Settings>) -> Element {
 fn OfferBlock(mut draft: Signal<Settings>) -> Element {
     let mut search = use_signal(String::new);
     let snapshot = draft.read().clone();
-    let mut sector = use_signal(|| {
-        snapshot
-            .offer_giros
-            .iter()
-            .find_map(|c| prospect_core::catalog::sector_of(c))
-            .map(|s| s.id.to_owned())
-            .unwrap_or_default()
+    let mut blocks = use_signal(|| {
+        let mut initial = Vec::new();
+        for c in &snapshot.offer_giros {
+            if let Some(s) = prospect_core::catalog::sector_of(c)
+                && !initial.iter().any(|id: &String| id == s.id)
+            {
+                initial.push(s.id.to_owned());
+            }
+        }
+        if initial.is_empty() {
+            initial.push(prospect_core::catalog::SECTORS[0].id.to_owned());
+        }
+        initial
     });
-    let sector_id = sector.read().clone();
-    let current_sector = prospect_core::catalog::SECTORS
+    let current_blocks = blocks.read().clone();
+    let all_codes = prospect_core::catalog::all_sector_codes();
+    let all_giros = all_codes
         .iter()
-        .find(|s| s.id == sector_id);
-    let presets = if current_sector.is_some() {
-        prospect_core::catalog::presets_in(&sector_id)
-    } else {
-        Vec::new()
-    };
-    let whole = current_sector
-        .map(|s| {
-            s.codes
-                .iter()
-                .all(|c| snapshot.offer_giros.iter().any(|g| g == c))
-        })
-        .unwrap_or(false);
+        .all(|c| snapshot.offer_giros.iter().any(|g| g == c));
+    let can_add_block = current_blocks.len() < prospect_core::catalog::SECTORS.len();
     let query = search.read().clone();
     let matches: Vec<(&'static str, &'static str)> = if query.trim().is_empty() {
         Vec::new()
@@ -907,63 +907,162 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                     }
                 }
                 div { class: "st-offer-wide st-offer-giros",
-                    label {
-                        "Giros: ¿a qué tipo de negocios vendes?"
-                        select {
-                            value: sector_id.clone(),
-                            onchange: move |e| sector.set(e.value()),
-                            option { value: "", "Elige un sector…" }
-                            for s in prospect_core::catalog::SECTORS.iter() {
-                                option { key: "{s.id}", value: s.id, selected: sector_id == s.id, "{s.name}" }
+                    div { class: "st-block-head",
+                        strong { "Giros de tu interés" }
+                        button {
+                            r#type: "button",
+                            class: if all_giros { "button compact st-btn-all-giros active" } else { "button compact st-btn-all-giros" },
+                            onclick: move |_| {
+                                let all = prospect_core::catalog::all_sector_codes();
+                                let mut d = draft.write();
+                                let already = all.iter().all(|c| d.offer_giros.iter().any(|x| x == c));
+                                if already {
+                                    d.offer_giros.retain(|x| !all.contains(&x.as_str()));
+                                } else {
+                                    for c in all {
+                                        if !d.offer_giros.iter().any(|x| x == c) {
+                                            d.offer_giros.push(c.to_owned());
+                                        }
+                                    }
+                                }
+                            },
+                            if all_giros { "Quitar todos los giros" } else { "Todos los giros" }
+                        }
+                        if !snapshot.offer_giros.is_empty() {
+                            button {
+                                r#type: "button",
+                                class: "link-button small",
+                                onclick: move |_| draft.write().offer_giros.clear(),
+                                "Limpiar"
                             }
                         }
                     }
-                    if let Some(s) = current_sector {
-                        div { class: "st-checklist", role: "group", aria_label: "Giros del sector",
-                            label { class: "st-check st-check-all",
-                                input {
-                                    r#type: "checkbox",
-                                    checked: whole,
-                                    onchange: move |e| {
-                                        let mut d = draft.write();
-                                        for code in s.codes {
-                                            if e.checked() {
-                                                if !d.offer_giros.iter().any(|c| c == code) {
-                                                    d.offer_giros.push((*code).to_owned());
-                                                }
-                                            } else {
-                                                d.offer_giros.retain(|c| c != code);
+                    for (idx, block_id) in current_blocks.iter().cloned().enumerate() {
+                        {
+                            let s = prospect_core::catalog::SECTORS
+                                .iter()
+                                .find(|sec| sec.id == block_id)
+                                .unwrap_or(&prospect_core::catalog::SECTORS[0]);
+                            let presets = prospect_core::catalog::presets_in(s.id);
+                            let preset_codes: Vec<&'static str> = presets.iter().map(|p| p.code).collect();
+                            let whole = s
+                                .codes
+                                .iter()
+                                .all(|c| snapshot.offer_giros.iter().any(|g| g == c));
+                            let show_remove = current_blocks.len() > 1;
+                            rsx! {
+                                div { key: "st-block-{idx}-{block_id}", class: "st-giro-block",
+                                    div { class: "st-giro-block-head",
+                                        span { class: "st-field-label", "Giro {idx + 1}" }
+                                        if show_remove {
+                                            button {
+                                                r#type: "button",
+                                                class: "link-button small",
+                                                onclick: move |_| {
+                                                    blocks.with_mut(|b| {
+                                                        if idx < b.len() && b.len() > 1 {
+                                                            b.remove(idx);
+                                                        }
+                                                    });
+                                                },
+                                                "Quitar bloque"
                                             }
                                         }
-                                    },
-                                }
-                                strong { "Todo el sector" }
-                            }
-                            for p in presets {
-                                {
-                                    let code = p.code;
-                                    let checked = snapshot.offer_giros.iter().any(|c| c == code);
-                                    rsx! {
-                                        label { key: "{code}", class: "st-check",
+                                    }
+                                    select {
+                                        value: s.id,
+                                        onchange: move |e| {
+                                            let next = e.value();
+                                            blocks.with_mut(|b| {
+                                                if let Some(slot) = b.get_mut(idx) {
+                                                    *slot = next;
+                                                }
+                                            });
+                                        },
+                                        for sec in prospect_core::catalog::SECTORS.iter() {
+                                            option { key: "{sec.id}", value: sec.id, selected: sec.id == s.id, "{sec.name}" }
+                                        }
+                                    }
+                                    div { class: "st-checklist", role: "group", aria_label: "Subcategorías de {s.name}",
+                                        label { class: "st-check st-check-all",
                                             input {
                                                 r#type: "checkbox",
-                                                checked,
-                                                onchange: move |e| {
-                                                    let mut d = draft.write();
-                                                    if e.checked() {
-                                                        if !d.offer_giros.iter().any(|c| c == code) {
-                                                            d.offer_giros.push(code.to_owned());
+                                                checked: whole,
+                                                onchange: {
+                                                    let p_codes = preset_codes.clone();
+                                                    move |e| {
+                                                        let mut d = draft.write();
+                                                        for p in &p_codes {
+                                                            d.offer_giros.retain(|c| c != p);
                                                         }
-                                                    } else {
-                                                        d.offer_giros.retain(|c| c != code);
+                                                        for code in s.codes {
+                                                            if e.checked() {
+                                                                if !d.offer_giros.iter().any(|c| c == code) {
+                                                                    d.offer_giros.push((*code).to_owned());
+                                                                }
+                                                            } else {
+                                                                d.offer_giros.retain(|c| c != code);
+                                                            }
+                                                        }
                                                     }
                                                 },
                                             }
-                                            span { "{p.name}" }
+                                            strong { "Todo este giro" }
+                                        }
+                                        for p in presets {
+                                            {
+                                                let code = p.code;
+                                                let checked = whole || snapshot.offer_giros.iter().any(|c| c == code);
+                                                let p_codes = preset_codes.clone();
+                                                rsx! {
+                                                    label { key: "{code}", class: "st-check",
+                                                        input {
+                                                            r#type: "checkbox",
+                                                            checked,
+                                                            onchange: move |e| {
+                                                                let mut d = draft.write();
+                                                                if whole {
+                                                                    for sc in s.codes {
+                                                                        d.offer_giros.retain(|c| c != sc);
+                                                                    }
+                                                                    for other in &p_codes {
+                                                                        if *other != code && !d.offer_giros.iter().any(|c| c == other) {
+                                                                            d.offer_giros.push((*other).to_owned());
+                                                                        }
+                                                                    }
+                                                                } else if e.checked() {
+                                                                    if !d.offer_giros.iter().any(|c| c == code) {
+                                                                        d.offer_giros.push(code.to_owned());
+                                                                    }
+                                                                } else {
+                                                                    d.offer_giros.retain(|c| c != code);
+                                                                }
+                                                            },
+                                                        }
+                                                        span { "{p.name}" }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                    if can_add_block {
+                        button {
+                            r#type: "button",
+                            class: "button secondary compact",
+                            onclick: move |_| {
+                                blocks.with_mut(|b| {
+                                    let next = prospect_core::catalog::SECTORS
+                                        .iter()
+                                        .find(|s| !b.iter().any(|id| id == s.id))
+                                        .unwrap_or(&prospect_core::catalog::SECTORS[0]);
+                                    b.push(next.id.to_owned());
+                                });
+                            },
+                            "+ Agregar otro giro"
                         }
                     }
                     label {
@@ -1021,7 +1120,62 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                     }
                 }
                 label {
-                    "Tipo de señales"
+                    "¿Qué antigüedad prefieres?"
+                    select {
+                        value: snapshot.offer_maturity.clone(),
+                        onchange: move |e| draft.write().offer_maturity = e.value(),
+                        for (id, label) in prospect_core::config::OFFER_MATURITY_OPTIONS.iter().copied() {
+                            option { key: "{id}", value: id, selected: snapshot.offer_maturity == id, "{label}" }
+                        }
+                    }
+                }
+                label {
+                    "¿Tiene página web?"
+                    select {
+                        value: snapshot.offer_web.clone(),
+                        onchange: move |e| draft.write().offer_web = e.value(),
+                        for (id, label) in prospect_core::config::OFFER_WEB_OPTIONS.iter().copied() {
+                            option { key: "{id}", value: id, selected: snapshot.offer_web == id, "{label}" }
+                        }
+                    }
+                }
+                label {
+                    "¿Cómo prefieres contactarlos?"
+                    select {
+                        value: snapshot.offer_channel.clone(),
+                        onchange: move |e| draft.write().offer_channel = e.value(),
+                        for (id, label) in prospect_core::config::OFFER_CHANNEL_OPTIONS.iter().copied() {
+                            option { key: "{id}", value: id, selected: snapshot.offer_channel == id, "{label}" }
+                        }
+                    }
+                }
+                label {
+                    "¿Qué tipo de empresa buscas?"
+                    select {
+                        value: snapshot.offer_structure.clone(),
+                        onchange: move |e| draft.write().offer_structure = e.value(),
+                        for (id, label) in prospect_core::config::OFFER_STRUCTURE_OPTIONS.iter().copied() {
+                            option { key: "{id}", value: id, selected: snapshot.offer_structure == id, "{label}" }
+                        }
+                    }
+                }
+                label {
+                    "¿Qué tan cerca de ti?"
+                    select {
+                        value: format!("{}", snapshot.offer_radius_km as i64),
+                        onchange: move |e| {
+                            if let Ok(v) = e.value().parse::<f64>() {
+                                draft.write().offer_radius_km = v;
+                            }
+                        },
+                        option { key: "0", value: "0", selected: (snapshot.offer_radius_km as i64) == 0, "Cualquier distancia" }
+                        for km in [5, 10, 25, 50, 100] {
+                            option { key: "{km}", value: "{km}", selected: (snapshot.offer_radius_km as i64) == km, "Hasta {km} km" }
+                        }
+                    }
+                }
+                label {
+                    "¿Qué quieres priorizar?"
                     select {
                         value: snapshot.offer_signals.clone(),
                         onchange: move |e| draft.write().offer_signals = e.value(),
@@ -1045,6 +1199,34 @@ fn OfferBlock(mut draft: Signal<Settings>) -> Element {
                     }
                 }
                 MunicipiosPicker { draft }
+                details { class: "st-block",
+                    summary { class: "st-label",
+                        if let Some((lat, lon)) = snapshot.user_location() {
+                            "Tu ubicación en el mapa: {lat:.4}, {lon:.4}"
+                        } else {
+                            "Tu ubicación en el mapa (opcional)"
+                        }
+                    }
+                    if let Some(services) = try_consume_context::<Services>() {
+                        div { style: "height: 240px; margin-top: 8px;",
+                            crate::mapview::LocationPicker {
+                                home: services.db.paths.home,
+                                lat: snapshot.user_location().map(|p| p.0),
+                                lon: snapshot.user_location().map(|p| p.1),
+                                center_hint: prospect_core::maps::MEXICO_CITY,
+                                on_pick: move |(lat, lon)| draft.write().set_user_location(Some((lat, lon))),
+                            }
+                        }
+                    }
+                    if snapshot.user_location().is_some() {
+                        button {
+                            r#type: "button",
+                            class: "link-button small",
+                            onclick: move |_| draft.write().set_user_location(None),
+                            "Quitar ubicación"
+                        }
+                    }
+                }
             }
         }
     }
@@ -1289,7 +1471,19 @@ fn MobileSettings(mut draft: Signal<Settings>) -> Element {
                             div { hidden: page != Destination::Identity,
                                 div { class: "form-row",
                                     label { "Nombre completo" TextEntry { initial: draft.read().owner_name.clone(), oninput: move |e: FormEvent| draft.write().owner_name = e.value() } }
-                                    label { "Número WhatsApp" TextEntry { initial: draft.read().owner_whatsapp.clone(), oninput: move |e: FormEvent| draft.write().owner_whatsapp = e.value() } }
+                                    label {
+                                        "Número WhatsApp (10 dígitos)"
+                                        input {
+                                            r#type: "tel",
+                                            inputmode: "numeric",
+                                            maxlength: "12",
+                                            placeholder: "551-234-5678",
+                                            value: "{draft.read().owner_whatsapp}",
+                                            oninput: move |e: FormEvent| {
+                                                draft.write().owner_whatsapp = crate::wizard::format_mx_phone(&e.value());
+                                            },
+                                        }
+                                    }
                                 }
                                 label { "¿Qué problema resuelves?" TextEntry { multiline: true, initial: draft.read().owner_credential.clone(), placeholder: "Ej. Te ayudo a recibir más clientes por WhatsApp", oninput: move |e: FormEvent| draft.write().owner_credential = e.value() } }
                                 LinksEditor { draft }

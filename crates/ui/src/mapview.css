@@ -5,7 +5,7 @@
 .slippy.placing .slippy-surface{cursor:crosshair}
 .slippy-zoom{position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px}
 .slippy-zoom .icon-button{width:36px;height:36px;padding:0;font-size:18px}
-.slippy-attribution{position:absolute;right:0;bottom:0;border:0;padding:2px 7px;font-size:10px;background:#ffffffe0;color:#18242e}
+.slippy-attribution{position:absolute;right:8px;bottom:8px;border:1px solid var(--border,#dbe4ee);border-radius:6px;padding:3px 8px;font-size:10px;background:var(--surface,#fff);color:var(--text,#0f172a);opacity:.92}
 .slippy-error{position:absolute;left:10px;right:56px;top:10px;padding:7px 10px;border-radius:7px;background:var(--surface,#fff);border:1px solid var(--danger,#a62b32);font-size:12px}
 .map-marker circle{stroke:#fff;stroke-width:2}
 .map-marker text{fill:#fff;font-size:11px;font-weight:700}
@@ -25,9 +25,38 @@
 .map-legend{display:flex;gap:10px;margin-left:auto;font-size:11px;color:var(--muted)}
 .map-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
 .map-side{display:flex;flex-direction:column;min-height:0}
-.map-filters{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px}
+.map-filters{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-size:12px}
+.map-search{width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-size:12px}
+.map-radius-row{display:flex;flex-direction:column;gap:5px}
+.map-radius-pills{display:flex;flex-wrap:wrap;gap:5px}
+.map-pill{border:1px solid var(--border);background:var(--surface-2);color:var(--text);border-radius:999px;padding:3px 9px;font-size:11px;font-weight:600}
+.map-pill:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+.map-pill.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.app[data-theme=dark] .map-pill.active{color:#0b131b}
+.map-fit-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.map-fit-row select{flex:1;padding:6px 8px;font-size:12px}
+.map-placing-banner{padding:8px 12px;background:var(--accent);color:#fff;font-size:12px;font-weight:600;text-align:center}
+.app[data-theme=dark] .map-placing-banner{color:#0b131b}
+.map-intel{padding:12px 14px;border-bottom:1px solid var(--border);background:var(--surface-2);display:flex;flex-direction:column;gap:10px}
+.map-intel-kpis{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:10px}
+.map-intel-kpi{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);display:flex;flex-direction:column;gap:4px}
+.map-kpi-num{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent)}
+.map-semaphore-bar{display:flex;height:8px;border-radius:999px;overflow:hidden;background:var(--surface-2);gap:2px;margin:2px 0}
+.map-semaphore-bar .seg.high{background:#0f8a5f}
+.map-semaphore-bar .seg.medium{background:#b86e00}
+.map-semaphore-bar .seg.low{background:#667788}
+.map-intel-clusters{display:flex;flex-direction:column;gap:6px}
+.map-cluster-list{display:flex;flex-wrap:wrap;gap:8px}
+.map-cluster-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface);color:var(--text);text-align:left}
+.map-cluster-btn:hover{border-color:var(--accent);background:var(--accent-soft)}
+.map-lq-badge{font-size:10.5px;font-weight:650;padding:2px 6px;border-radius:999px}
+.map-lq-badge.high{background:#e6f6ec;color:#145b33}
+.map-lq-badge.medium{background:#fef3c7;color:#92400e}
+.map-lq-badge.low{background:var(--surface-2);color:var(--muted)}
+.app[data-theme=dark] .map-lq-badge.high{background:#1b3b28;color:#92e6b5}
+.app[data-theme=dark] .map-lq-badge.medium{background:#3d2c10;color:#fcd34d}
 .map-list{flex:1;overflow:auto;min-height:80px}
-.map-card{padding:12px;border-bottom:2px solid var(--accent);background:var(--accent-soft);max-height:55%;overflow:auto;flex-shrink:0}
+.map-card{padding:12px;margin:8px;border:1px solid var(--accent);border-radius:10px;background:var(--accent-soft);max-height:55%;overflow:auto;flex-shrink:0}
 .map-card h3{margin:0 0 4px}
 .map-card p{margin:2px 0;font-size:12px}
 .map-card .action-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}

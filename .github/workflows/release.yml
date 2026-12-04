@@ -192,6 +192,11 @@ jobs:
           fi
           mkdir -p release-assets
           cp "dist/windows/app/ProspectIntelligence.exe" "release-assets/Prospect-Intelligence-${VERSION}-Windows-x64.exe"
+          ISCC_EXE="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC_EXE" ]; then
+            choco install innosetup -y --no-progress
+          fi
+          "$ISCC_EXE" "/DAppVersion=${VERSION}" "packaging/windows/installer.iss"
           ./scripts/verify-public-hygiene.sh --archives
 
       - name: Subir artefactos Windows
@@ -244,12 +249,13 @@ jobs:
           Descarga directa para escritorio, sin bases de datos ni tokens incluidos (al abrir por primera vez configuras tus claves gratuitas de INEGI y Banxico desde la app).
 
           - **macOS (Apple Silicon):** elige \`Prospect-Intelligence-${VERSION}-macOS-arm64.dmg\` (instalador visual para arrastrar a **Aplicaciones**) o \`Prospect-Intelligence-${VERSION}-macOS-arm64.app.zip\` (\`.app\` lista para descomprimir). La primera vez ábrela con clic derecho → **Abrir** (o desde **Ajustes del Sistema → Privacidad y seguridad**).
-          - **Windows (x64, experimental):** \`Prospect-Intelligence-${VERSION}-Windows-x64.exe\` — ejecutable directo (requiere WebView2 Runtime, incluido en Windows 11). Si aparece SmartScreen, elige **Más información → Ejecutar de todas formas**.
+          - **Windows (x64):** elige \`Prospect-Intelligence-${VERSION}-Windows-x64-Setup.exe\` (instalador sin permisos de administrador) o \`Prospect-Intelligence-${VERSION}-Windows-x64.exe\` (ejecutable directo; requiere WebView2 Runtime, incluido en Windows 11). Si aparece SmartScreen, elige **Más información → Ejecutar de todas formas**.
           - **Verificación:** \`SHA256SUMS.txt\`
           NOTES
           gh release create "$GITHUB_REF_NAME" \
             "release-assets/Prospect-Intelligence-${VERSION}-macOS-arm64.dmg" \
             "release-assets/Prospect-Intelligence-${VERSION}-macOS-arm64.app.zip" \
+            "release-assets/Prospect-Intelligence-${VERSION}-Windows-x64-Setup.exe" \
             "release-assets/Prospect-Intelligence-${VERSION}-Windows-x64.exe" \
             "release-assets/SHA256SUMS.txt" \
             --verify-tag \
