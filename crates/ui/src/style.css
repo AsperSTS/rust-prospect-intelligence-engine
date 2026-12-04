@@ -276,3 +276,16 @@
 @media(max-width:1100px){.st-profile-bottom{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.st-grid-scope,.st-grid-tokens{grid-template-columns:minmax(0,1fr);align-content:start;overflow-y:auto}.st-tpl-main{grid-template-columns:minmax(200px,235px) minmax(0,1fr)}.st-size strong{font-size:12px}.st-table th,.st-table td{padding-inline:8px}.st-base-body{padding-inline:10px}}
 @media(max-width:920px){.st-profile-bottom{grid-template-columns:minmax(0,1fr)}.st-tpl-main{grid-template-columns:minmax(0,1fr)}.st-tpl-list{border-right:0;border-bottom:1px solid var(--border);max-height:200px}.st-tpl-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}.st-states{grid-template-columns:repeat(3,minmax(0,1fr))}.st-state-count{display:none}}
 @media(max-height:760px){.st-stats .stat-card>span:last-child,.st-scope .st-note{display:none}.st-grid>.panel>.form-body{gap:10px}}
+.segmented{display:inline-flex;gap:4px;padding:3px;margin:0 0 14px;border:1px solid var(--border);border-radius:9px;background:var(--surface)}.segment{border:0;background:transparent;color:var(--muted);padding:6px 14px;border-radius:7px;font-weight:500}.segment:hover{color:var(--text)}.segment.active{background:var(--accent-soft);color:var(--accent)}
+
+.st-offer{padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.st-offer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.st-offer-wide{grid-column:1/-1}
+.st-offer-giros{display:flex;flex-direction:column;gap:6px}
+.st-offer-results{list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:6px;background:var(--surface);overflow:hidden}
+.st-offer-result{display:flex;justify-content:space-between;gap:10px;width:100%;border:0;background:transparent;color:var(--text);padding:6px 10px;font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.st-offer-result:hover,.st-offer-result:focus-visible{background:var(--accent-soft)}
+.st-offer-chip{cursor:default;-webkit-user-drag:none}
+.st-offer-scian{display:flex;align-items:flex-end;gap:8px}
+.st-offer-scian label{flex:1;min-width:0}
+@media (max-width:760px){.st-offer-grid{grid-template-columns:1fr}}

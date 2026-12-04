@@ -48,16 +48,21 @@ mod tests {
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
         assert!(html.contains("TU MESA DE TRABAJO"));
-        assert!(html.contains("Dashboard"));
-        assert!(html.contains("Territorios"));
-        assert!(html.contains("Oportunidades"));
+        for shown in ["Hoy", "Seguimientos", "Negocios"] {
+            assert!(html.contains(shown), "missing nav item {shown}");
+        }
+        for hidden in ["Dashboard", "Territorios", "Oportunidades"] {
+            assert!(!html.contains(hidden), "advanced item {hidden} leaked");
+        }
         assert!(html.contains("Configura tus credenciales"));
         assert!(html.contains("Obligatorio"));
-        assert!(html.contains("Opcional"));
         assert!(html.contains("<svg"));
         assert!(html.contains("https://www.inegi.org.mx/servicios/api_denue.html"));
-        assert!(html.contains("https://www.inegi.org.mx/servicios/api_indicadores.html"));
-        assert!(html.contains("https://www.banxico.org.mx/SieAPIRest/service/v1/token"));
+        // Optional INEGI/Banxico fields stay hidden outside advanced mode.
+        assert_eq!(
+            html.matches("onboarding-field optional\" hidden").count(),
+            2
+        );
         assert!(html.contains("Guardar tokens"));
         assert!(html.contains("Configurar después"));
     }
@@ -120,8 +125,8 @@ mod tests {
         .await
         .expect("desktop should settle empty-base guidance");
         assert!(html.contains("Abrir Ajustes"));
-        assert!(html.contains("Gestionar datos"));
-        assert!(html.contains("Actualizaciones"));
+        assert!(html.contains("Descargar negocios"));
+        assert!(!html.contains("Actualizaciones"));
     }
 
     #[test]
@@ -137,8 +142,36 @@ mod tests {
         });
         dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
-        assert!(html.contains("Actualizaciones"));
         assert!(html.contains("Ajustes"));
+        assert!(!html.contains("Actualizaciones"));
+        assert!(!html.contains("Conversaciones"));
+    }
+
+    #[test]
+    fn advanced_mode_shows_advanced_screens() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::at(temp.path()).unwrap();
+        save_tokens(&paths, "tok-denue-test", "", "", true).unwrap();
+        let db = Db::open(paths).unwrap();
+        let settings = Settings {
+            advanced_mode: true,
+            ..Settings::default()
+        };
+        let mut dom = VirtualDom::new(crate::ui::App).with_root_context(Services {
+            db,
+            settings,
+            layout: Layout::Desktop,
+        });
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        for shown in [
+            "Dashboard",
+            "Territorios",
+            "Oportunidades",
+            "Conversaciones",
+        ] {
+            assert!(html.contains(shown), "missing advanced item {shown}");
+        }
     }
 
     #[test]

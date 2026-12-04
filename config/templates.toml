@@ -325,6 +325,54 @@ Saludos,
 {owner}
 WhatsApp: {whatsapp}"""
 
+# Perfil "Mi oferta" (para quien vende cualquier producto o servicio).
+# Variables extra: {oferta} = lo que vendes (Ajustes) y {problema} = tu diferenciador (Ajustes).
+# Si esos datos están vacíos, la frase que los contiene se omite sola. Escribe {oferta} dentro de una
+# oración propia que termine en punto y {problema} como oración completa; no los pongas en la pregunta.
+# Claves: wa_* (WhatsApp), em_N_asunto + em_N_cuerpo (correo), fu_d3 / fu_d7 / fu_d14 (seguimientos).
+[mi_oferta]
+wa_A = "Hola, buen día. Soy {owner}. Me dedico a {oferta}. Estuve viendo negocios de {giro_corto} y me encontré con {nombre}. ¿Con quién podría platicar una propuesta breve?"
+wa_B = "Hola, buen día. Soy {owner}. {problema} Quería comentarle a {nombre} una idea breve, sin compromiso. ¿Con quién puedo hablarlo?"
+wa_C = "Buen día. Soy {owner}. Estoy platicando con negocios de {giro_corto}, como {nombre}. Me dedico a {oferta}. ¿Le interesaría que le cuente en un par de líneas de qué se trata?"
+wa_D = "Hola. Soy {owner_corto}. {problema} Me gustaría hablar con quien lleve las decisiones en {nombre}. Me dedico a {oferta}. ¿Me podría indicar con quién?"
+
+em_1_asunto = "Una consulta para {nombre}"
+em_1_cuerpo = """Buen día,
+
+Soy {owner}. Me dedico a {oferta}. {problema}
+
+Estuve viendo negocios de {giro_corto} y me encontré con {nombre}. Me gustaría saber con quién podría platicar una propuesta breve, sin compromiso.
+
+Si este tema lo lleva otra persona, le agradecería que me orientara.
+
+Saludos,
+{owner}
+WhatsApp: {whatsapp}"""
+
+em_2_asunto = "Propuesta breve para {nombre}"
+em_2_cuerpo = """Hola, buen día,
+
+Me llamo {owner}. {problema}
+
+Hoy me dedico a {oferta}. Le escribo porque me gustaría saber si una propuesta mía podría interesarles a ustedes en {nombre}. Prefiero preguntar antes de asumir algo.
+
+¿Podría decirme con quién puedo platicarlo? Si prefiere, también puedo enviarle un ejemplo corto por este medio.
+
+Saludos,
+{owner}
+WhatsApp: {whatsapp}"""
+
+fu_d3 = "Hola nuevamente. Soy {owner_corto}, le escribí hace unos días sobre {nombre}. Retomo mi mensaje con algo más concreto. Me dedico a {oferta}. Si le parece, puedo enviarle un ejemplo corto por aquí para que decida si vale la pena platicarlo."
+fu_d7 = """Buen día. Retomo mi mensaje por si se perdió entre otros. {problema}
+
+Si hoy no es prioridad en {nombre}, no hay problema. Con que me indique con quién puedo platicarlo, me ayuda."""
+fu_d14 = """Buen día. Cierro el tema por aquí para no llenar su bandeja.
+
+Si más adelante les interesa {oferta}, con gusto lo platicamos. Quedo a sus órdenes por este medio.
+
+Saludos,
+{owner_corto}"""
+
 [seguimiento]
 # Compatibilidad con instalaciones anteriores.
 d3 = """Hola nuevamente. Pensando en lo que les comentaba, un ejemplo para su caso podría ser {ejemplo}.

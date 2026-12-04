@@ -80,6 +80,7 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
     let skip_paths = paths.clone();
     let backup_db = service.db.clone();
     let shares_denue = !configured.inegi.is_empty() && configured.inegi == configured.denue;
+    let advanced = ui.settings.read().advanced_mode;
     let inegi_note: &'static str = if shares_denue {
         "Hoy usa tu token DENUE."
     } else {
@@ -106,6 +107,7 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
                         value: form.denue,
                         error: form.denue_error,
                     }
+                    if advanced {
                     TokenRow {
                         id: "token-inegi",
                         title: "INEGI Indicadores",
@@ -127,6 +129,7 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
                         guide: BANXICO_GUIDE,
                         value: form.banxico,
                         error: form.banxico_error,
+                    }
                     }
                     div { class: "st-footer",
                         span { class: "muted small", "Cada token se comprueba con su fuente antes de guardarse." }

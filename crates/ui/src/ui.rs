@@ -15,6 +15,14 @@ use prospect_core::{
 };
 use std::time::Duration;
 
+/// Outside advanced mode the end user always works with their own offer.
+fn active_profile(settings: &prospect_core::Settings) -> Profile {
+    if settings.advanced_mode {
+        Profile::parse(&settings.profile).unwrap_or_default()
+    } else {
+        Profile::MiOferta
+    }
+}
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum Screen {
     #[default]
@@ -38,13 +46,24 @@ impl Screen {
             Self::Updates => "Actualizaciones",
             Self::Followups => "Seguimientos",
             Self::Conversations => "Conversaciones",
-            Self::Base => "Base",
+            Self::Base => "Negocios",
             Self::Metrics => "Métricas",
             Self::Territories => "Territorios",
             Self::Opportunities => "Oportunidades",
             Self::Indicators => "Indicadores",
             Self::Settings => "Ajustes",
         }
+    }
+    /// Operator screens shown only in advanced mode.
+    fn advanced(self) -> bool {
+        matches!(
+            self,
+            Self::Dashboard
+                | Self::Metrics
+                | Self::Territories
+                | Self::Opportunities
+                | Self::Indicators
+        )
     }
     fn view(self) -> View {
         match self {
@@ -119,7 +138,7 @@ fn job_start_sync(
         }
         settings.entities = entities;
     }
-    let profile = Profile::parse(&settings.profile).unwrap_or_default();
+    let profile = active_profile(&settings);
     let label = custom_label.unwrap_or_else(|| {
         if analyze_all {
             "Actualizar todo y recalcular".into()
@@ -217,7 +236,7 @@ fn job_start_scoped(kind: JobKind, ui: UiState, db: Db, indicator: String, entit
         }
         settings.entities = vec![entity.clone()];
     }
-    let profile = Profile::parse(&settings.profile).unwrap_or_default();
+    let profile = active_profile(&settings);
     let paths = db.paths.clone();
     let label = match kind {
         JobKind::Import => "Actualizar registros",
@@ -761,7 +780,7 @@ pub fn App() -> Element {
         } else {
             60
         },
-        profile: Profile::parse(&service.settings.profile).unwrap_or_default(),
+        profile: active_profile(&service.settings),
         ..Default::default()
     });
     let mut selected = use_signal(String::new);
@@ -1098,7 +1117,16 @@ pub fn App() -> Element {
     let profile = q.profile;
     let running = job_state.read().status == "running";
     let state = job_state.read().clone();
-    let current = *screen.read();
+    let advanced = settings.advanced_mode;
+    use_effect(move || {
+        if !ui.settings.read().advanced_mode && query.peek().profile != Profile::MiOferta {
+            query.write().profile = Profile::MiOferta;
+        }
+    });
+    let current = match *screen.read() {
+        s if !advanced && s.advanced() => Screen::Today,
+        s => s,
+    };
     if mobile_layout {
         use_context_provider(|| mobile::MobileData {
             ui,
@@ -1119,7 +1147,13 @@ pub fn App() -> Element {
         (Screen::Territories, 0),
         (Screen::Opportunities, 0),
         (Screen::Indicators, 0),
-    ];
+    ]
+    .into_iter()
+    .filter(|(target, _)| advanced || !(target.advanced() || *target == Screen::Conversations))
+    .collect::<Vec<_>>();
+    let followups_tab = |target: Screen| {
+        !advanced && target == Screen::Followups && current == Screen::Conversations
+    };
     let paths_settings_btn = db.paths.clone();
     let paths_profile = db.paths.clone();
     rsx! {
@@ -1128,33 +1162,34 @@ pub fn App() -> Element {
             aside {class:"sidebar", aria_label:"Navegación principal",
                 div {class:"brand",img{class:"brand-icon",src:brand_icon.clone(),alt:"",aria_hidden:"true"}div{strong{"Prospect"}span{"Intelligence"}}}
                 p {class:"eyebrow", "TU MESA DE TRABAJO"}
-                nav {for (target,count)in menu{button{class:if current==target{"nav active"}else{"nav"},aria_current:if current==target{"page"}else{"false"},onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;query.write().contactable=target==Screen::Today;selected.set(String::new());},span{"{target.label()}"}if count>0{span{class:"nav-count","{number(count)}"}}}}}
-                div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "Personal · datos locales"}button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}p{class:"muted small","Fuente principal: INEGI / DENUE"}}
+                nav {for (target,count)in menu{button{class:if current==target||followups_tab(target){"nav active"}else{"nav"},aria_current:if current==target||followups_tab(target){"page"}else{"false"},onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;query.write().contactable=target==Screen::Today;selected.set(String::new());},span{"{target.label()}"}if count>0{span{class:"nav-count","{number(count)}"}}}}}
+                div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "Tus datos se quedan en tu equipo"}if advanced{button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}p{class:"muted small","Fuente principal: INEGI / DENUE"}}
             }
             main {class:"main",
                 header {class:"topbar",div{p{class:"eyebrow","PROSPECCIÓN Y NEGOCIO"}h1{"{current.label()}"}p{class:"muted small","{prospect_core::config::today()} · Una próxima acción clara."}}
-                    div{class:"header-controls",label{class:"sr-only",r#for:"offer-profile","Perfil comercial"}select{id:"offer-profile",value:profile.id(),onchange:move|e|{if let Ok(p)=Profile::parse(&e.value()){query.write().profile=p;query.write().page=0;let mut u=ui;u.settings.write().profile=p.id().into();if let Err(e)=u.settings.peek().save(&paths_profile){u.toast.set(format!("No se guardaron las preferencias: {e}"));}}},option{value:"automatizacion","Automatización y sistemas"}option{value:"web_marketing","Web y marketing"}}
+                    div{class:"header-controls",hidden:!advanced,label{class:"sr-only",r#for:"offer-profile","Perfil comercial"}select{id:"offer-profile",value:profile.id(),onchange:move|e|{if let Ok(p)=Profile::parse(&e.value()){query.write().profile=p;query.write().page=0;let mut u=ui;u.settings.write().profile=p.id().into();if let Err(e)=u.settings.peek().save(&paths_profile){u.toast.set(format!("No se guardaron las preferencias: {e}"));}}},option{value:"automatizacion","Automatización y sistemas"}option{value:"web_marketing","Web y marketing"}option{value:"mi_oferta","Mi oferta"}}
 
                     }
                 }
                 if summary.value().is_some_and(|s|s.total==0) && current!=Screen::Settings && current!=Screen::Updates {
-                    div{class:"first-run notice",strong{"Empieza con tu propia base"}p{class:"small","En Ajustes → Tokens y fuentes, añade tu token DENUE. Elige estados y ejecuta lotes en Base de datos y alcance."}if let Some(mut o) = onboarding { { let _ = *o.revision.read(); let missing = db.paths.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true); rsx! { if missing { button{class:"button primary compact",onclick:move |_|o.open.set(true),"Configurar tokens"} } } } }button{class:"button secondary compact",onclick:move |_|{let mut u=ui;u.settings_tab.set(0);u.screen.set(Screen::Settings);},"Abrir Ajustes"}button{class:"button secondary compact",onclick:move |_|navigate(Screen::Updates,ui),"Gestionar datos"}}
+                    div{class:"first-run notice",strong{"Empieza con tu propia base"}p{class:"small","Añade tu token gratuito del DENUE, elige tus estados y descarga tu primera lista de negocios."}if let Some(mut o) = onboarding { { let _ = *o.revision.read(); let missing = db.paths.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true); rsx! { if missing { button{class:"button primary compact",onclick:move |_|o.open.set(true),"Configurar tokens"} } } } }button{class:"button secondary compact",onclick:move |_|{let mut u=ui;u.settings_tab.set(0);u.screen.set(Screen::Settings);},"Abrir Ajustes"}button{class:"button secondary compact",onclick:move |_|navigate(Screen::Updates,ui),"Descargar negocios"}}
                 }
                 NotificationCenter{state:state.clone(),running,job_state}
                 JobLoadingOverlay{state:state.clone(),running}
                 match current {
                     Screen::Today|Screen::Followups|Screen::Conversations|Screen::Base=>rsx!{
-                        div{class:"daily-strip",DailyGoal{label:"Revisados",done:totals.researched_today,goal:settings.daily_research}DailyGoal{label:"Contactos",done:totals.contacted_today,goal:settings.daily_contacts}DailyGoal{label:"Seguimientos",done:totals.followed_today,goal:settings.daily_followups}button{class:"link-button",disabled:*ui.busy.read(),onclick:move |_|{let s=consume_context::<Services>();mutation(Command::Publication{},String::new(),None,profile,ui,s.db);},"Registrar publicación · {totals.publications_today}"}}
+                        div{class:"daily-strip",if advanced{DailyGoal{label:"Revisados",done:totals.researched_today,goal:settings.daily_research}}DailyGoal{label:"Contactos de hoy",done:totals.contacted_today,goal:settings.daily_contacts}if advanced{DailyGoal{label:"Seguimientos",done:totals.followed_today,goal:settings.daily_followups}button{class:"link-button",disabled:*ui.busy.read(),onclick:move |_|{let s=consume_context::<Services>();mutation(Command::Publication{},String::new(),None,profile,ui,s.db);},"Registrar publicación · {totals.publications_today}"}}}
+                        if !advanced && matches!(current,Screen::Followups|Screen::Conversations){div{class:"segmented",role:"tablist",aria_label:"Tipo de seguimiento",for (target,label,count) in [(Screen::Followups,"Pendientes",totals.due),(Screen::Conversations,"Respondieron",totals.conversations)]{button{class:if current==target{"segment active"}else{"segment"},role:"tab",aria_selected:current==target,onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;selected.set(String::new());},"{label} · {number(count)}"}}}}
                         div{class:"toolbar",SearchBox{query}
                             select{aria_label:"Filtrar por giro",value:q.giro,onchange:move|e|{query.write().giro=e.value();query.write().page=0;},option{value:"","Todos los giros"}for giro in dims.0{option{value:giro.clone(),"{giro}"}}}
                             select{aria_label:"Filtrar por municipio",value:q.municipio,onchange:move|e|{query.write().municipio=e.value();query.write().page=0;},option{value:"","Todos los municipios"}for municipality in dims.1{option{value:municipality.clone(),"{municipality}"}}}
-                            details{class:"filter-popover",summary{"Más filtros"}div{class:"filter-body",label{"Fit mínimo · {q.fit_min}" input{r#type:"range",min:"0",max:"100",value:"{q.fit_min}",oninput:move|e|{query.write().fit_min=e.value().parse().unwrap_or(0);query.write().page=0;}}}label{class:"check-label",input{r#type:"checkbox",checked:q.contactable,onchange:move|e|{query.write().contactable=e.checked();query.write().page=0;}}"Solo con contacto"}label{"Entidad" select{value:q.entidad.clone(),onchange:move|e|{query.write().entidad=e.value();query.write().municipio.clear();query.write().giro.clear();query.write().page=0;},option{value:"","Todas las entidades"}for (_,name)in prospect_core::config::ENTITIES{option{value:*name,"{name}"}}}}label{"Estado comercial" select{value:q.state,onchange:move|e|{query.write().state=e.value();query.write().page=0;},option{value:"","Todos"}for status in prospect_core::config::STATES{option{value:*status,"{status}"}}}}}}
+                            details{class:"filter-popover",summary{"Más filtros"}div{class:"filter-body",label{"Qué tanto encaja (mínimo) · {q.fit_min}" input{r#type:"range",min:"0",max:"100",value:"{q.fit_min}",oninput:move|e|{query.write().fit_min=e.value().parse().unwrap_or(0);query.write().page=0;}}}label{class:"check-label",input{r#type:"checkbox",checked:q.contactable,onchange:move|e|{query.write().contactable=e.checked();query.write().page=0;}}"Solo con contacto"}label{"Estado" select{value:q.entidad.clone(),onchange:move|e|{query.write().entidad=e.value();query.write().municipio.clear();query.write().giro.clear();query.write().page=0;},option{value:"","Todos los estados"}for (_,name)in prospect_core::config::ENTITIES{option{value:*name,"{name}"}}}}label{"Etapa" select{value:q.state,onchange:move|e|{query.write().state=e.value();query.write().page=0;},option{value:"","Todos"}for status in prospect_core::config::STATES{option{value:*status,"{status}"}}}}}}
                             if current==Screen::Base{ExportButtons{query:query.read().clone()} }
                         }
-                        div{class:"saved-tools",SavedFilters{query}if current==Screen::Base{workspace::SavedWorkViews{key:"{profile.id()}",query,layout:table_layout}}}
+                        div{class:"saved-tools",if advanced{SavedFilters{query}}if current==Screen::Base{workspace::SavedWorkViews{key:"{profile.id()}",query,layout:table_layout}}}
                         if current==Screen::Base{workspace::TableControls{query,layout:table_layout}if let Some(status)=page.status("la base"){ {status} }else{BaseTable{data:page_data.clone(),selected,query,layout:table_layout.read().clone()}}}
                         else{div{class:"work-grid",section{class:"panel queue",aria_label:"Lista priorizada",div{class:"panel-heading",h2{if current==Screen::Followups{"Pendientes de seguimiento"}else if current==Screen::Conversations{"Conversaciones abiertas"}else{"Tu lista priorizada"}}span{class:"badge","{number(page_data.total)}"}}
-                            div{class:"queue-list",if let Some(status)=page.status("los establecimientos"){ {status} }else if page_data.items.is_empty(){div{class:"empty",h3{"Sin pendientes con estos filtros"}p{"Ajusta filtros o incorpora más establecimientos desde Base."}}}for p in page_data.items.iter(){{let id=p.id.clone();let active=*selected.read()==p.id;rsx!{button{class:if active{"queue-item selected"}else{"queue-item"},onclick:move |_|selected.set(id.clone()),div{class:"queue-title",strong{"{p.nombre}"}span{class:"score-chip","{p.priority_score}"}}p{"{p.municipio} · {p.giro}"}div{class:"queue-footer",span{"Fit {p.fit_score}"}span{"{p.estado}"}}}}}}
+                            div{class:"queue-list",if let Some(status)=page.status("los establecimientos"){ {status} }else if page_data.items.is_empty(){div{class:"empty",h3{"Sin pendientes con estos filtros"}p{"Ajusta filtros o descarga más negocios desde Negocios."}}}for p in page_data.items.iter(){{let id=p.id.clone();let active=*selected.read()==p.id;rsx!{button{class:if active{"queue-item selected"}else{"queue-item"},onclick:move |_|selected.set(id.clone()),div{class:"queue-title",strong{"{p.nombre}"}span{class:"score-chip","{p.priority_score}"}}p{"{p.municipio} · {p.giro}"}div{class:"queue-footer",span{"Encaje {p.fit_score}"}span{"{p.estado}"}}}}}}
                             }Pagination{data:page_data.clone(),query}
                         }if !selected.read().is_empty(){ProspectDetail{key:"{selected}:{profile.id()}",id:selected.read().clone(),profile}}else{section{class:"panel detail-empty",h2{"Elige un establecimiento"}p{class:"muted","Verás contexto, evidencia y la siguiente acción."}}}}}
                     },
@@ -1165,7 +1200,7 @@ pub fn App() -> Element {
                     Screen::Opportunities=>rsx!{OpportunitiesPanel{key:"{profile.id()}",profile}},
                     Screen::Indicators=>rsx!{IndicatorsPanel{}},
                 }
-                if current==Screen::Base{div{class:"base-actions",button{class:"button primary",onclick:move |_|navigate(Screen::Updates,ui),"Actualizar datos y prioridades"}span{class:"muted small","Los datos públicos se actualizan sin borrar tu seguimiento."}}}
+                if current==Screen::Base{div{class:"base-actions",button{class:"button primary",onclick:move |_|navigate(Screen::Updates,ui),"Actualizar mi lista"}span{class:"muted small","Se actualizan los datos públicos sin borrar tu seguimiento."}}}
             }
         }
     }
@@ -2110,7 +2145,7 @@ fn UpdatesPanel(profile: Profile) -> Element {
         div{class:"updates-grid",section{class:"panel updates-table",hidden:mobile && page!=Destination::Coverage,div{class:"panel-heading",h2{"Cobertura y consultas por estado"}}p{class:"coverage-help muted small","Los establecimientos de la base son compartidos; los segmentos y consultas corresponden a esta oferta. Importa o reanuda un estado por clic, con el mismo límite de páginas."}if mobile {div{class:"ios-data-list",for (entity,(new,pending,done,date,error)) in &by_entity {article{class:"ios-data-row",strong{"{prospect_core::config::entity_name(entity)}"}span{class:"small","{d.counts.get(prospect_core::config::entity_name(entity)).copied().unwrap_or(0)} establecimientos en tu base"}workspace::StateImportAction{entity:entity.clone(),pending:*pending,new:*new,configured:d.denue_configured,running}span{class:"small","{new} nuevos · {pending} pendientes · {done} completos"}span{class:"muted small",{prospect_core::updates::age_label(date,settings.denue_max_age_days)}}if !error.is_empty(){p{class:"error small","{error}"}}}}}}
             else {div{class:"table-wrap",table{thead{tr{for h in ["Estado","En tu base","Sin consultar","Incompletos","Completos","Consulta","Acción"]{th{scope:"col","{h}"}}}}tbody{for (entity,(new,pending,done,date,error))in by_entity{tr{td{strong{"{prospect_core::config::entity_name(&entity)}"}}td{"{number(d.counts.get(prospect_core::config::entity_name(&entity)).copied().unwrap_or(0))}"}td{"{new}"}td{"{pending}"}td{"{done}"}td{class:"small",span{"{prospect_core::updates::age_label(&date,settings.denue_max_age_days)}"}if !date.is_empty(){p{class:"muted small","Más antigua registrada: {date}"}}if !error.is_empty(){p{class:"error small","{error}"}}}td{workspace::StateImportAction{entity:entity.clone(),pending,new,configured:d.denue_configured,running}}}}}}}}}
             if !mobile {workspace::BatchHistory{key:"{profile.id()}",profile}}
-            section{class:"panel",hidden:mobile && page!=Destination::OtherSources,div{class:"panel-heading",h2{"Otras fuentes"}}div{class:"form-body",p{class:"small","Sitios: sólo dominios sin revisar o con más de {settings.web_max_age_days} días. Máximo 100 por clic."}button{class:"button secondary",disabled:running,onclick:move |_|{let s=consume_context::<Services>();job_start(JobKind::Enrich,ui,s.db,String::new());},"Revisar sitios"}h3{"Banxico e INEGI"}p{class:"muted small","Se consultan desde Indicadores mediante botones. Se conserva el periodo publicado y la última consulta exitosa."}for status in d.status.into_iter().filter(|s|s.source!="denue"){div{class:"source-status",strong{class:"small","{status.scope}"}p{class:"muted small",{prospect_core::updates::age_label(&status.last_success,if status.source=="banxico"{settings.banxico_max_age_days}else{settings.inegi_max_age_days})}}if !status.last_attempt.is_empty(){p{class:"muted small","Intento: {status.last_attempt}"}}if !status.last_error.is_empty(){p{class:"error small","{status.last_error}"}}}}button{class:"link-button",onclick:move |_|navigate(Screen::Indicators,ui),"Abrir Indicadores →"}}
+            section{class:"panel",hidden:mobile && page!=Destination::OtherSources,div{class:"panel-heading",h2{"Otras fuentes"}}div{class:"form-body",p{class:"small","Sitios: sólo dominios sin revisar o con más de {settings.web_max_age_days} días. Máximo 100 por clic."}button{class:"button secondary",disabled:running,onclick:move |_|{let s=consume_context::<Services>();job_start(JobKind::Enrich,ui,s.db,String::new());},"Revisar sitios"}if settings.advanced_mode{h3{"Banxico e INEGI"}p{class:"muted small","Se consultan desde Indicadores mediante botones. Se conserva el periodo publicado y la última consulta exitosa."}}for status in d.status.into_iter().filter(|s|settings.advanced_mode && s.source!="denue"){div{class:"source-status",strong{class:"small","{status.scope}"}p{class:"muted small",{prospect_core::updates::age_label(&status.last_success,if status.source=="banxico"{settings.banxico_max_age_days}else{settings.inegi_max_age_days})}}if !status.last_attempt.is_empty(){p{class:"muted small","Intento: {status.last_attempt}"}}if !status.last_error.is_empty(){p{class:"error small","{status.last_error}"}}}}if settings.advanced_mode{button{class:"link-button",onclick:move |_|navigate(Screen::Indicators,ui),"Abrir Indicadores →"}}}
             }
         }
         p{class:"muted small","Antigüedad = tiempo desde una consulta, no garantía de vigencia. Cambiar estados o días no inicia ninguna descarga."}
