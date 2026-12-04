@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "prospect-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "clap",
  "prospect-core",
@@ -3795,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "prospect-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "csv",
@@ -3823,7 +3823,7 @@ dependencies = [
 
 [[package]]
 name = "prospect-desktop"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dioxus",
  "prospect-core",
@@ -3832,7 +3832,7 @@ dependencies = [
 
 [[package]]
 name = "prospect-mobile"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "dioxus",
  "prospect-core",
@@ -3841,7 +3841,7 @@ dependencies = [
 
 [[package]]
 name = "prospect-ui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arboard",
  "dioxus",
