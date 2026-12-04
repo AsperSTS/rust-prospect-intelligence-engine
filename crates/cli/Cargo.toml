@@ -10,7 +10,7 @@ default = []
 embedded-tokens = ["prospect-core/embedded-tokens"]
 
 [dependencies]
-prospect-core = { version = "=0.2.1", path = "../core" }
+prospect-core = { version = "=0.2.2", path = "../core" }
 clap = { version = "=4.6.7", features = ["derive"] }
 serde_json = "=1.0.151"
 tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros"] }
