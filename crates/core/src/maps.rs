@@ -243,9 +243,9 @@ impl FitLevel {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Low => "Encaje bajo",
-            Self::Medium => "Encaje medio",
-            Self::High => "Encaje alto",
+            Self::Low => "Compatibilidad baja",
+            Self::Medium => "Compatibilidad media",
+            Self::High => "Compatibilidad alta",
         }
     }
 }
@@ -267,6 +267,7 @@ pub struct MapBusiness {
     pub phone: String,
     pub whatsapp: String,
     pub has_site: bool,
+    pub estado: String,
 }
 impl MapBusiness {
     /// `None` when the record has no usable coordinates.
@@ -293,6 +294,7 @@ impl MapBusiness {
             phone,
             whatsapp,
             has_site: !p.sitio.trim().is_empty(),
+            estado: p.estado.clone(),
         })
     }
     pub fn reachable(&self) -> bool {

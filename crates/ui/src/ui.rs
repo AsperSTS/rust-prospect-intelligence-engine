@@ -1,4 +1,5 @@
 mod ai_panel;
+mod filter_bar;
 mod mapview;
 mod mobile;
 mod settings;
@@ -1185,55 +1186,51 @@ pub fn App() -> Element {
     let paths_settings_btn = db.paths.clone();
     let paths_profile = db.paths.clone();
     rsx! {
-        style { {include_str!("style.css")} }
-        div { class:"app", "data-theme":settings.theme,
-            aside {class:"sidebar", aria_label:"Navegación principal",
-                div {class:"brand",img{class:"brand-icon",src:brand_icon.clone(),alt:"",aria_hidden:"true"}div{strong{"Prospect"}span{"Intelligence"}}}
-                p {class:"eyebrow", "TU MESA DE TRABAJO"}
-                nav {for (target,count)in menu{button{class:if current==target||followups_tab(target){"nav active"}else{"nav"},aria_current:if current==target||followups_tab(target){"page"}else{"false"},onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;query.write().contactable=target==Screen::Today;selected.set(String::new());},span{"{target.label()}"}if count>0{span{class:"nav-count","{number(count)}"}}}}}
-                div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "Tus datos se quedan en tu equipo"}if advanced{button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}button{class:"link-button small",onclick:move |_|{let mut u=ui;if let Err(e)=open_link("https://www.inegi.org.mx/servicios/api_denue.html"){u.toast.set(e);}},"Fuente: INEGI, API del DENUE"}p{class:"muted small","Análisis y puntajes propios (sin aval de INEGI)."}}
-            }
-            main {class:"main",
-                header {class:"topbar",div{h1{"{current.label()}"}}
-                    div{class:"header-controls",hidden:!advanced,label{class:"sr-only",r#for:"offer-profile","Perfil comercial"}select{id:"offer-profile",value:profile.id(),onchange:move|e|{if let Ok(p)=Profile::parse(&e.value()){query.write().profile=p;query.write().page=0;let mut u=ui;u.settings.write().profile=p.id().into();if let Err(e)=u.settings.peek().save(&paths_profile){u.toast.set(format!("No se guardaron las preferencias: {e}"));}}},option{value:"automatizacion","Automatización y sistemas"}option{value:"web_marketing","Web y marketing"}option{value:"mi_oferta","Mi oferta"}}
+                style { {include_str!("style.css")} }
+                div { class:"app", "data-theme":settings.theme,
+                    aside {class:"sidebar", aria_label:"Navegación principal",
+                        div {class:"brand",img{class:"brand-icon",src:brand_icon.clone(),alt:"",aria_hidden:"true"}div{strong{"Prospect"}span{"Intelligence"}}}
+                        p {class:"eyebrow", "TU MESA DE TRABAJO"}
+                        nav {for (target,count)in menu{button{class:if current==target||followups_tab(target){"nav active"}else{"nav"},aria_current:if current==target||followups_tab(target){"page"}else{"false"},onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;selected.set(String::new());},span{"{target.label()}"}if count>0{span{class:"nav-count","{number(count)}"}}}}}
+                        div{class:"goals",aria_label:"Meta de hoy",div{class:"goals-head",span{class:"fi",aria_hidden:"true",dangerous_inner_html:r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3"/><circle cx="8" cy="8" r=".8"/></svg>"#}"Meta de hoy"}
+                            if advanced{DailyGoal{label:"Revisados",done:totals.researched_today,goal:settings.daily_research}}DailyGoal{label:"Contactos",done:totals.contacted_today,goal:settings.daily_contacts}if advanced{DailyGoal{label:"Seguimientos",done:totals.followed_today,goal:settings.daily_followups}button{class:"link-button small",disabled:*ui.busy.read(),onclick:move |_|{let s=consume_context::<Services>();mutation(Command::Publication{},String::new(),None,profile,ui,s.db);},"Registrar publicación ({totals.publications_today})"}}}
+                        div {class:"sidebar-bottom",div{class:"local-badge",span{class:"dot"} "Tus datos se quedan en tu equipo"}if advanced{button{class:if current==Screen::Settings && *ui.settings_tab.read()==1{"nav active"}else{"nav"},onclick:move |_|navigate(Screen::Updates,ui),"Actualizaciones"}}button{class:if current==Screen::Settings && *ui.settings_tab.read()!=1{"nav active"}else{"nav"},onclick:move |_|{let mut u=ui;let missing=paths_settings_btn.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true);u.settings_tab.set(if missing{2}else{0});u.screen.set(Screen::Settings);},"Ajustes"}button{class:"link-button small",onclick:move |_|{let mut u=ui;if let Err(e)=open_link("https://www.inegi.org.mx/servicios/api_denue.html"){u.toast.set(e);}},"Fuente: INEGI, API del DENUE"}p{class:"muted small","Análisis y puntajes propios (sin aval de INEGI)."}}
+                    }
+                    main {class:"main",
+                        header {class:"topbar",div{h1{"{current.label()}"}}
+                            div{class:"header-controls",hidden:!advanced,label{class:"sr-only",r#for:"offer-profile","Perfil comercial"}select{id:"offer-profile",value:profile.id(),onchange:move|e|{if let Ok(p)=Profile::parse(&e.value()){query.write().profile=p;query.write().page=0;let mut u=ui;u.settings.write().profile=p.id().into();if let Err(e)=u.settings.peek().save(&paths_profile){u.toast.set(format!("No se guardaron las preferencias: {e}"));}}},option{value:"automatizacion","Automatización y sistemas"}option{value:"web_marketing","Web y marketing"}option{value:"mi_oferta","Mi oferta"}}
 
+                            }
+                        }
+                        if summary.value().is_some_and(|s|s.total==0) && current!=Screen::Settings && current!=Screen::Updates {
+                            div{class:"first-run notice",strong{"Empieza con tu propia base"}p{class:"small","Añade tu token gratuito del DENUE, elige tus estados y descarga tu primera lista de negocios."}if let Some(mut o) = onboarding { { let _ = *o.revision.read(); let missing = db.paths.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true); rsx! { if missing { button{class:"button primary compact",onclick:move |_|o.open.set(true),"Configurar tokens"} } } } }button{class:"button secondary compact",onclick:move |_|{let mut u=ui;u.settings_tab.set(0);u.screen.set(Screen::Settings);},"Abrir Ajustes"}button{class:"button secondary compact",onclick:move |_|navigate(Screen::Updates,ui),"Descargar negocios"}}
+                        }
+                        NotificationCenter{state:state.clone(),running,job_state}
+                        JobLoadingOverlay{state:state.clone(),running}
+                        match current {
+                            Screen::Today|Screen::Followups|Screen::Conversations|Screen::Base=>rsx!{
+                                if current==Screen::Today{ai_panel::TodayAi{profile}}
+
+    filter_bar::QueryBar{query,giros:dims.0.clone(),municipios:dims.1.clone(),lead:if !advanced && matches!(current,Screen::Followups|Screen::Conversations){Some(rsx!{div{class:"segmented",role:"tablist",aria_label:"Tipo de seguimiento",for (target,label,count) in [(Screen::Followups,"Pendientes",totals.due),(Screen::Conversations,"Respondieron",totals.conversations)]{button{class:if current==target{"segment active"}else{"segment"},role:"tab",aria_selected:current==target,onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;selected.set(String::new());},"{label}" span{class:"seg-count","{number(count)}"}}}}})}else{None},trail:if current==Screen::Base{Some(rsx!{ExportButtons{query:query.read().clone()}workspace::ViewMenu{query,layout:table_layout}})}else{None}}
+                                div{class:"saved-tools",if advanced{SavedFilters{query}}}
+                                if current==Screen::Base{if let Some(status)=page.status("la base"){ {status} }else{BaseTable{data:page_data.clone(),selected,query,layout:table_layout.read().clone()}}}
+                                else{div{class:"work-grid",section{class:"panel queue",aria_label:"Lista priorizada",div{class:"panel-heading",h2{if current==Screen::Followups{"Pendientes de seguimiento"}else if current==Screen::Conversations{"Conversaciones abiertas"}else{"Tu lista priorizada"}}span{class:"badge","{number(page_data.total)}"}}
+                                    div{class:"queue-list",if let Some(status)=page.status("los establecimientos"){ {status} }else if page_data.items.is_empty(){div{class:"empty",h3{"Sin pendientes con estos filtros"}p{"Ajusta filtros o descarga más negocios desde Negocios."}}}for p in page_data.items.iter(){{let id=p.id.clone();let active=*selected.read()==p.id;rsx!{button{class:if active{"queue-item selected"}else{"queue-item"},onclick:move |_|selected.set(id.clone()),div{class:"queue-title",strong{"{p.nombre}"}span{class:"score-chip","{p.priority_score}"}}p{"{p.municipio}, {p.giro}"}div{class:"queue-footer",span{"Compatibilidad {p.fit_score}"}span{class:"state-{p.estado}","{p.estado}"}}}}}}
+                                    }Pagination{data:page_data.clone(),query}
+                                }if !selected.read().is_empty(){for id in [selected.read().clone()]{ProspectDetail{key:"{id}:{profile.id()}",id:id.clone(),profile}}}else{section{class:"panel detail-empty",h2{"Elige un establecimiento"}p{class:"muted","Verás contexto, evidencia y la siguiente acción."}}}}}
+                            },
+                            Screen::Map=>rsx!{div{class:"map-wrap",key:"{profile.id()}",filter_bar::QueryBar{query,giros:dims.0.clone(),municipios:dims.1.clone(),insights:false}mapview::MapPanel{profile}}},
+                            Screen::Dashboard=>rsx!{DashboardPanel{key:"{profile.id()}",profile}},
+                            Screen::Updates|Screen::Settings=>rsx!{settings::SettingsPanel{}},
+                            Screen::Metrics=>rsx!{MetricsPanel{key:"{profile.id()}",profile}},
+                            Screen::Territories=>rsx!{TerritoriesPanel{key:"{profile.id()}",profile,screen,query,selected}},
+                            Screen::Opportunities=>rsx!{OpportunitiesPanel{key:"{profile.id()}",profile}},
+                            Screen::Indicators=>rsx!{IndicatorsPanel{}},
+                        }
+                        if current==Screen::Base{div{class:"base-actions",button{class:"button primary",onclick:move |_|navigate(Screen::Updates,ui),"Actualizar mi lista"}span{class:"muted small","Se actualizan los datos públicos sin borrar tu seguimiento."}}}
                     }
                 }
-                if summary.value().is_some_and(|s|s.total==0) && current!=Screen::Settings && current!=Screen::Updates {
-                    div{class:"first-run notice",strong{"Empieza con tu propia base"}p{class:"small","Añade tu token gratuito del DENUE, elige tus estados y descarga tu primera lista de negocios."}if let Some(mut o) = onboarding { { let _ = *o.revision.read(); let missing = db.paths.secrets().map(|s|s.denue.trim().is_empty()).unwrap_or(true); rsx! { if missing { button{class:"button primary compact",onclick:move |_|o.open.set(true),"Configurar tokens"} } } } }button{class:"button secondary compact",onclick:move |_|{let mut u=ui;u.settings_tab.set(0);u.screen.set(Screen::Settings);},"Abrir Ajustes"}button{class:"button secondary compact",onclick:move |_|navigate(Screen::Updates,ui),"Descargar negocios"}}
-                }
-                NotificationCenter{state:state.clone(),running,job_state}
-                JobLoadingOverlay{state:state.clone(),running}
-                match current {
-                    Screen::Today|Screen::Followups|Screen::Conversations|Screen::Base=>rsx!{
-                        if current==Screen::Today{ai_panel::TodayAi{profile}}
-                        div{class:"daily-strip",if advanced{DailyGoal{label:"Revisados",done:totals.researched_today,goal:settings.daily_research}}DailyGoal{label:"Contactos de hoy",done:totals.contacted_today,goal:settings.daily_contacts}if advanced{DailyGoal{label:"Seguimientos",done:totals.followed_today,goal:settings.daily_followups}button{class:"link-button",disabled:*ui.busy.read(),onclick:move |_|{let s=consume_context::<Services>();mutation(Command::Publication{},String::new(),None,profile,ui,s.db);},"Registrar publicación · {totals.publications_today}"}}}
-                        if !advanced && matches!(current,Screen::Followups|Screen::Conversations){div{class:"segmented",role:"tablist",aria_label:"Tipo de seguimiento",for (target,label,count) in [(Screen::Followups,"Pendientes",totals.due),(Screen::Conversations,"Respondieron",totals.conversations)]{button{class:if current==target{"segment active"}else{"segment"},role:"tab",aria_selected:current==target,onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;selected.set(String::new());},"{label} · {number(count)}"}}}}
-                        div{class:"toolbar",SearchBox{query}
-                            select{aria_label:"Filtrar por giro",value:q.giro,onchange:move|e|{query.write().giro=e.value();query.write().page=0;},option{value:"","Todos los giros"}for giro in dims.0{option{value:giro.clone(),"{giro}"}}}
-                            select{aria_label:"Filtrar por municipio",value:q.municipio,onchange:move|e|{query.write().municipio=e.value();query.write().page=0;},option{value:"","Todos los municipios"}for municipality in dims.1{option{value:municipality.clone(),"{municipality}"}}}
-                            details{class:"filter-popover",summary{"Más filtros"}div{class:"filter-body",label{"Qué tanto encaja (mínimo) · {q.fit_min}" input{r#type:"range",min:"0",max:"100",value:"{q.fit_min}",oninput:move|e|{query.write().fit_min=e.value().parse().unwrap_or(0);query.write().page=0;}}}label{class:"check-label",input{r#type:"checkbox",checked:q.contactable,onchange:move|e|{query.write().contactable=e.checked();query.write().page=0;}}"Solo con contacto"}label{"Estado" select{value:q.entidad.clone(),onchange:move|e|{query.write().entidad=e.value();query.write().municipio.clear();query.write().giro.clear();query.write().page=0;},option{value:"","Todos los estados"}for (_,name)in prospect_core::config::ENTITIES{option{value:*name,"{name}"}}}}label{"Etapa" select{value:q.state,onchange:move|e|{query.write().state=e.value();query.write().page=0;},option{value:"","Todos"}for status in prospect_core::config::STATES{option{value:*status,"{status}"}}}}}}
-                            if current==Screen::Base{ExportButtons{query:query.read().clone()} }
-                        }
-                        div{class:"saved-tools",if advanced{SavedFilters{query}}if current==Screen::Base{workspace::SavedWorkViews{key:"{profile.id()}",query,layout:table_layout}}}
-                        if current==Screen::Base{workspace::TableControls{query,layout:table_layout}if let Some(status)=page.status("la base"){ {status} }else{BaseTable{data:page_data.clone(),selected,query,layout:table_layout.read().clone()}}}
-                        else{div{class:"work-grid",section{class:"panel queue",aria_label:"Lista priorizada",div{class:"panel-heading",h2{if current==Screen::Followups{"Pendientes de seguimiento"}else if current==Screen::Conversations{"Conversaciones abiertas"}else{"Tu lista priorizada"}}span{class:"badge","{number(page_data.total)}"}}
-                            div{class:"queue-list",if let Some(status)=page.status("los establecimientos"){ {status} }else if page_data.items.is_empty(){div{class:"empty",h3{"Sin pendientes con estos filtros"}p{"Ajusta filtros o descarga más negocios desde Negocios."}}}for p in page_data.items.iter(){{let id=p.id.clone();let active=*selected.read()==p.id;rsx!{button{class:if active{"queue-item selected"}else{"queue-item"},onclick:move |_|selected.set(id.clone()),div{class:"queue-title",strong{"{p.nombre}"}span{class:"score-chip","{p.priority_score}"}}p{"{p.municipio}, {p.giro}"}div{class:"queue-footer",span{"Encaje {p.fit_score}"}span{"{p.estado}"}}}}}}
-                            }Pagination{data:page_data.clone(),query}
-                        }if !selected.read().is_empty(){for id in [selected.read().clone()]{ProspectDetail{key:"{id}:{profile.id()}",id:id.clone(),profile}}}else{section{class:"panel detail-empty",h2{"Elige un establecimiento"}p{class:"muted","Verás contexto, evidencia y la siguiente acción."}}}}}
-                    },
-                    Screen::Map=>rsx!{mapview::MapPanel{key:"{profile.id()}",profile}},
-                    Screen::Dashboard=>rsx!{DashboardPanel{key:"{profile.id()}",profile}},
-                    Screen::Updates|Screen::Settings=>rsx!{settings::SettingsPanel{}},
-                    Screen::Metrics=>rsx!{MetricsPanel{key:"{profile.id()}",profile}},
-                    Screen::Territories=>rsx!{TerritoriesPanel{key:"{profile.id()}",profile,screen,query,selected}},
-                    Screen::Opportunities=>rsx!{OpportunitiesPanel{key:"{profile.id()}",profile}},
-                    Screen::Indicators=>rsx!{IndicatorsPanel{}},
-                }
-                if current==Screen::Base{div{class:"base-actions",button{class:"button primary",onclick:move |_|navigate(Screen::Updates,ui),"Actualizar mi lista"}span{class:"muted small","Se actualizan los datos públicos sin borrar tu seguimiento."}}}
             }
-        }
-    }
 }
 #[component]
 fn DailyGoal(label: &'static str, done: usize, goal: usize) -> Element {
@@ -1343,7 +1340,7 @@ fn Pagination(data: Page, mut query: Signal<Query>) -> Element {
 #[component]
 fn ExportButtons(query: Query) -> Element {
     let ui = use_context::<UiState>();
-    rsx! {for format in ["csv","xlsx"]{{let q=query.clone();rsx!{button{class:"button secondary compact",disabled:ui.heavy_task.read().is_some(),onclick:move |_|{let db=consume_context::<Services>().db;let q=q.clone();let mut u=ui;u.heavy_task.set(Some(format!("Exportando registros ({})…",format.to_uppercase())));spawn(async move{let res=db.export(q,format).await;u.heavy_task.set(None);match res{Ok(p)=>u.toast.set(available_file(p).unwrap_or_else(|e|e)),Err(e)=>u.toast.set(e.to_string())}});},"{format.to_uppercase()}"}}}}}
+    rsx! {for format in ["csv","xlsx"]{{let q=query.clone();rsx!{button{class:"chip export",title:"Exportar la lista en este formato",disabled:ui.heavy_task.read().is_some(),onclick:move |_|{let db=consume_context::<Services>().db;let q=q.clone();let mut u=ui;u.heavy_task.set(Some(format!("Exportando registros ({})…",format.to_uppercase())));spawn(async move{let res=db.export(q,format).await;u.heavy_task.set(None);match res{Ok(p)=>u.toast.set(available_file(p).unwrap_or_else(|e|e)),Err(e)=>u.toast.set(e.to_string())}});},span{class:"fi",aria_hidden:"true",dangerous_inner_html:if format=="csv"{r#"<svg viewBox="0 0 16 16"><path d="M3.5 2h6l3 3v9h-9Z"/><path d="M5.5 9h5M5.5 11.5h5"/></svg>"#}else{r#"<svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M6.5 2.5v11"/></svg>"#}}span{class:"chip-label","{format.to_uppercase()}"}}}}}}
 }
 /// Opens a saved search on the screen that shows its view and keeps the chosen offer.
 fn open_saved_filter(
@@ -1389,13 +1386,38 @@ fn SavedFilters(mut query: Signal<Query>) -> Element {
     let items = filters.read().as_ref().cloned().unwrap_or_default();
     rsx! {details{class:"saved-filters",summary{"Búsquedas guardadas"}div{class:"saved-inner",TextEntry{key:"saved-name:{name_epoch}",label:"Nombre de la búsqueda",initial:String::new(),placeholder:"Ej. Industria Puebla",oninput:move|e:FormEvent|name.set(e.value())}button{class:"button secondary compact",onclick:move |_|{let db=db.clone();let n=name.read().clone();let q=query.read().clone();let mut ui=ui;spawn(async move{match db.save_filter(n,q).await{Ok(())=>{name.set(String::new());name_epoch+=1;ui.revision+=1;ui.toast.set("Búsqueda guardada".into());},Err(e)=>ui.toast.set(e.to_string())}});},"Guardar"}for (label,q)in items{{let paths=paths.clone();rsx!{button{class:"pill-button",onclick:move |_|open_saved_filter(q.clone(),query,ui,&paths),"{label}"}}}}}}}
 }
+fn tab_icon(label: &str) -> &'static str {
+    match label {
+        "Resumen" => {
+            r#"<svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="12" height="5" rx="1.2"/></svg>"#
+        }
+        "IA" => {
+            r#"<svg viewBox="0 0 16 16"><path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z"/></svg>"#
+        }
+        "Evidencia" => {
+            r#"<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>"#
+        }
+        "Historial" => {
+            r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>"#
+        }
+        "Mensaje" => r#"<svg viewBox="0 0 16 16"><path d="M2 3.5h12v8H8.5L5 14v-2.5H2Z"/></svg>"#,
+        "Avance" => {
+            r#"<svg viewBox="0 0 16 16"><path d="M2 12 6 8l3 3 5-6"/><path d="M10.5 5H14v3.5"/></svg>"#
+        }
+        "Notas" => {
+            r#"<svg viewBox="0 0 16 16"><path d="M3.5 2h7l2.5 2.5V14h-9.5Z"/><path d="M6 8h4M6 11h4"/></svg>"#
+        }
+        _ => "",
+    }
+}
+
 #[component]
 fn PanelTabs(labels: Vec<&'static str>, mut active: Signal<usize>, name: &'static str) -> Element {
     rsx! {div{class:"panel-tabs",role:"group",aria_label:name,
         for (index,label) in labels.iter().enumerate(){button{
             class:if *active.read()==index{"panel-tab active"}else{"panel-tab"},
             aria_pressed:*active.read()==index,
-            onclick:move |_|active.set(index),"{label}"
+            onclick:move |_|active.set(index),span{class:"tab-icon",aria_hidden:"true",dangerous_inner_html:tab_icon(label)}"{label}"
         }}
     }}
 }
@@ -1636,7 +1658,7 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
         "Registrar contacto enviado"
     };
     rsx! {div{class:"detail-columns",
-            section{class:"panel context",hidden:mobile_layout && action_page,aria_label:"Contexto del establecimiento",div{class:"panel-heading",h2{"Contexto"}span{class:"badge","{p.estado}"}}if !mobile_layout {PanelTabs{labels:vec!["Resumen","IA","Evidencia","Historial"],active:context_pane,name:"Contenido del establecimiento"}}div{class:"context-body",div{hidden:if mobile_layout {!matches!(page,Destination::Root|Destination::TerritoryProspect)}else{*context_pane.read()!=0},h2{class:"company-title","{p.nombre}"}if mobile_layout{span{class:"badge ios-crm-state","{p.estado}"}}p{class:"muted","{p.clase_actividad}"}p{class:"muted small","{p.municipio}, {p.entidad}"}if mobile_layout {mobile::QuickActions {pages:vec![Destination::Message,Destination::Progress,Destination::Notes]}}div{class:"score-row",div{class:score_class,strong{"{p.fit_score}"}span{"Fit"}}div{class:"score-large",strong{"{p.priority_score}"}span{"Prioridad"}}div{class:"size-label",span{"Personal"}strong{"{p.estrato}"}}}
+            section{class:"panel context",hidden:mobile_layout && action_page,aria_label:"Contexto del establecimiento",div{class:"panel-heading",h2{"Contexto"}span{class:"badge state-{p.estado}","{p.estado}"}}if !mobile_layout {PanelTabs{labels:vec!["Resumen","IA","Evidencia","Historial"],active:context_pane,name:"Contenido del establecimiento"}}div{class:"context-body",div{hidden:if mobile_layout {!matches!(page,Destination::Root|Destination::TerritoryProspect)}else{*context_pane.read()!=0},h2{class:"company-title","{p.nombre}"}if mobile_layout{span{class:"badge ios-crm-state","{p.estado}"}}p{class:"muted","{p.clase_actividad}"}p{class:"muted small","{p.municipio}, {p.entidad}"}if mobile_layout {mobile::QuickActions {pages:vec![Destination::Message,Destination::Progress,Destination::Notes]}}div{class:"score-row",div{class:score_class,strong{"{p.fit_score}"}span{"Compat."}}div{class:"score-large",strong{"{p.priority_score}"}span{"Prioridad"}}div{class:"size-label",span{"Personal"}strong{"{p.estrato}"}}}
                 div{class:"contact-lines",if !p.email().is_empty(){p{strong{"Correo"}span{"{p.email()}"}}}if !p.phone().is_empty(){p{strong{"Teléfono"}span{"{prospect_core::contacts::pretty_phone(&p.phone())}"}}}if !website.is_empty(){{let link=website.clone();rsx!{button{class:"link-button",onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},"Abrir sitio declarado ↗"}}}}}
                 web_panel::WebAudit{key:"web:{p.id}:{data.web.verdict.label()}",id:p.id.clone(),sitio:p.sitio.clone(),domain:p.dominio.clone(),diagnosis:data.web.clone()}
                 if mobile_layout {div{class:"action-row",if !p.email().is_empty(){{let value=p.email().to_owned();rsx!{button{class:"button secondary",onclick:move |_|copied(&value,ui),"Copiar correo"}}}}if !p.phone().is_empty(){{let value=p.phone();rsx!{button{class:"button secondary",onclick:move |_|copied(&value,ui),"Copiar teléfono"}}}}}}
@@ -1644,7 +1666,7 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
                 if p.possible_chain!=0{div{class:"notice",strong{"Revisa si es un grupo"}p{"{p.group_reason}"}span{class:"small","{p.possible_chain_count} establecimientos asociados por reglas; no acredita empresa única."}}}
                 if !p.hypothesis_text.is_empty(){div{class:"hypothesis",h3{class:"section-title","Idea para la plática"}p{"{p.hypothesis_text}"}if !p.hypothesis_basis.is_empty(){p{class:"muted small","{p.hypothesis_basis}"}}}}
                 }div{class:"ai-pane",hidden:if mobile_layout {!matches!(page,Destination::Root|Destination::TerritoryProspect)}else{*context_pane.read()!=1},ai_panel::AiContext{key:"ai:{p.id}",id:p.id.clone()}
-                }div{hidden:if mobile_layout {page!=Destination::Evidence}else{*context_pane.read()!=2},h3{class:"section-title","Dirección DENUE"}p{class:"small","{p.direccion}, {p.municipio}, {p.entidad}"}details{summary{"Por qué tiene este Fit"}for item in breakdown{div{class:"breakdown",span{"{item.etiqueta}"}strong{"{item.pts}"}p{class:"muted small","{item.nota}"}}}}
+                }div{hidden:if mobile_layout {page!=Destination::Evidence}else{*context_pane.read()!=2},h3{class:"section-title","Dirección DENUE"}p{class:"small","{p.direccion}, {p.municipio}, {p.entidad}"}details{summary{"Por qué tiene esta compatibilidad"}for item in breakdown{div{class:"breakdown",span{"{item.etiqueta}"}strong{"{item.pts}"}p{class:"muted small","{item.nota}"}}}}
                 details{summary{"Cómo se calcula la prioridad"}for item in priority_breakdown{div{class:"breakdown",span{"{item.etiqueta}"}strong{"{item.pts}"}p{class:"muted small","{item.nota}"}}}}
                 h3{class:"section-title","Evidencia pública"}if data.signals.is_empty(){p{class:"muted small","Sin señales web verificadas. Puedes revisar su sitio o enriquecer desde Base."}}for signal in data.signals{{let link=signal.signal_source_url.clone();rsx!{div{class:"evidence",strong{"{prospect_core::rules::signal_label(&signal.signal_type)}"}p{"{signal.signal_text}"}button{class:"link-button small",onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},"Ver fuente ↗"}}}}}
                 }div{hidden:if mobile_layout {page!=Destination::History}else{*context_pane.read()!=3},h3{class:"section-title","Historial"}if data.history.is_empty(){p{class:"muted small","Aún no hay contactos registrados."}}for event in data.history{div{class:"history-entry",strong{"{event.interaction_type}"}span{class:"muted small","{event.created_at}, {event.channel.clone().unwrap_or_default()}"}if let Some(text)=event.message_rendered{details{summary{"Mensaje utilizado"}p{class:"message-preview","{text}"}}}if let Some(note)=event.notes{p{class:"small","{note}"}}}}
@@ -1854,7 +1876,7 @@ fn TerritoriesPanel(
                     button { class:if current.is_some_and(|c|c.id==p.id){"queue-item selected"}else{"queue-item"},
                         onclick:move |_|{location.set(id.clone());if mobile {mobile::push(Destination::TerritoryMap);}},
                         div { class:"queue-title", strong { "{p.name}" } span { class:"score-chip", "{p.priority}" } }
-                        p { "{p.municipio} · Fit {p.fit}" }
+                        p { "{p.municipio} · Compatibilidad {p.fit}" }
                         if mobile { span { class:"ios-row-disclosure", mobile::Icon { name:"map" } "Ver mapa" mobile::Icon { name:"chevron" } } }
                     }
                 } } } }
@@ -1876,11 +1898,11 @@ fn TerritoriesPanel(
                 button { class:"ios-data-row", onclick:move |_|{municipality.set(city.clone());location.set(String::new());mobile::back();},
                     strong { "{t.municipio} · {t.entidad}" }
                     span { class:"muted small", "{number(t.establishments)} negocios · {number(t.contactable)} con contacto" }
-                    span { class:"small", "Fit ≥50: {number(t.high_fit)} · Clientes: {number(t.clients)}" }
+                    span { class:"small", "Compatibilidad ≥50: {number(t.high_fit)} · Clientes: {number(t.clients)}" }
                     mobile::Icon { name:"chevron" }
                 }
             } } } if data.territories.is_empty() {p{class:"empty","Sin municipios guardados."}} } }
-            else { div { class:"table-wrap", table { thead { tr { for h in ["Municipio","Establecimientos","Con contacto","Fit ≥50","Clientes"] { th { scope:"col", "{h}" } } } }
+            else { div { class:"table-wrap", table { thead { tr { for h in ["Municipio","Establecimientos","Con contacto","Compat. ≥50","Clientes"] { th { scope:"col", "{h}" } } } }
                 tbody { for t in data.territories { { let city=format!("{} · {}",t.municipio,t.entidad); rsx! { tr { td { button { class:"table-name", onclick:move |_|{municipality.set(city.clone());location.set(String::new());let mut pane=pane;pane.set(0);}, "{t.municipio} · {t.entidad}" } } td { "{number(t.establishments)}" } td { "{number(t.contactable)}" } td { "{number(t.high_fit)}" } td { "{number(t.clients)}" } } } } } }
             } } }
         }
@@ -2010,7 +2032,6 @@ fn navigate(target: Screen, mut ui: UiState) {
     ui.screen.set(effective);
     ui.query.write().view = effective.view();
     ui.query.write().page = 0;
-    ui.query.write().contactable = effective == Screen::Today;
     ui.selected.set(String::new());
 }
 #[derive(Clone, PartialEq)]

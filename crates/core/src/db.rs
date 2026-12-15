@@ -690,6 +690,13 @@ fn predicates(q: &Query) -> (String, Vec<Value>) {
     if q.contactable {
         clauses.push("(email_valid(COALESCE(p.correo,'')) OR email_valid(COALESCE(p.correo_web,'')) OR phone_valid(COALESCE(p.telefono,'')) OR phone_valid(COALESCE(p.whatsapp,''))) AND COALESCE(json_extract(s.analysis_json,'$.action.action'),p.canal,'')<>'skip'".into());
     }
+    match q.web.as_str() {
+        "sin_sitio" => clauses.push("COALESCE(p.sitio,'')=''".into()),
+        "con_sitio" => clauses.push("COALESCE(p.sitio,'')<>''".into()),
+        "no_abre" => clauses.push("EXISTS(SELECT 1 FROM web_audit a WHERE a.domain=p.dominio AND a.status='no_abre')".into()),
+        "mejorable" => clauses.push("EXISTS(SELECT 1 FROM web_audit a WHERE a.domain=p.dominio AND a.status='ok' AND a.issues<>'[]')".into()),
+        _ => {}
+    }
     (clauses.join(" AND "), args)
 }
 fn contact_functions(c: &Connection) -> Result<()> {

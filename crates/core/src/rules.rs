@@ -447,7 +447,7 @@ pub fn priority(
     let mut items = vec![
         item(
             "fit",
-            "Fit ponderado",
+            "Compatibilidad ponderada",
             weighted,
             35,
             format!("fit {fit} × 0.35"),
@@ -527,11 +527,7 @@ pub fn next_action_with(
     threshold: i64,
     chosen_giro: bool,
 ) -> Action {
-    let score_label = if chosen_giro || threshold != 50 {
-        "Encaje"
-    } else {
-        "Fit"
-    };
+    let score_label = "Compatibilidad";
     let email = !p.email().is_empty();
     let tel = !p.phone().is_empty();
     let alternatives = if tel {
@@ -652,7 +648,7 @@ pub fn next_action_with(
         return if fit >= threshold {
             make(
                 "manual_review",
-                "Fit alto pero sin canal de contacto claro: búscalo en su sitio o redes.".into(),
+                "Compatibilidad alta pero sin canal de contacto claro: búscalo en su sitio o redes.".into(),
                 "media",
                 Some(vec![]),
             )

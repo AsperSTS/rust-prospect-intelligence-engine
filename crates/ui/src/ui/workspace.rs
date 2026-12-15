@@ -54,8 +54,7 @@ pub(super) fn SavedWorkViews(mut query: Signal<Query>, mut layout: Signal<TableL
     });
     let state = views.read().clone();
     rsx! {
-        details{class:"work-views",
-            summary{"Vistas guardadas"}
+        div{class:"work-views",
             div{class:"work-views-body",
                 p{class:"muted small","Guarda filtros, columnas, orden, agrupación y densidad para esta oferta. Se abre desde la primera página; el mismo nombre actualiza la vista."}
                 div{class:"view-save-row",
@@ -81,8 +80,7 @@ pub(super) fn SavedWorkViews(mut query: Signal<Query>, mut layout: Signal<TableL
 #[component]
 pub(super) fn TableControls(mut query: Signal<Query>, mut layout: Signal<TableLayout>) -> Element {
     let columns = layout.read().columns.clone();
-    rsx! {details{class:"table-controls",
-        summary{"Personalizar tabla"}
+    rsx! {div{class:"table-controls",
         div{class:"table-controls-body",
             div{class:"view-selectors",
                 label{"Orden" select{value:QueryOrder::ALL.iter().position(|x|*x==query.read().order).unwrap_or(0).to_string(),onchange:move |e|{if let Some(order)=e.value().parse::<usize>().ok().and_then(|i|QueryOrder::ALL.get(i)){let mut q=query.write();q.order = *order;q.page=0;}},for (i,order) in QueryOrder::ALL.iter().enumerate(){option{value:i.to_string(),selected:*order==query.read().order,"{order.label()}"}}}}
@@ -187,6 +185,36 @@ mod tests {
                 option.0.contains("selected"),
                 "Restored value not selected: {label}"
             );
+        }
+    }
+}
+
+const ICON_VIEW: &str = r#"<svg viewBox="0 0 16 16"><path d="M2 4h7M12 4h2M2 12h2M7 12h7M2 8h12"/><circle cx="10.5" cy="4" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/></svg>"#;
+
+/// One place for how the table looks: columns and order, and saved views.
+#[component]
+pub(super) fn ViewMenu(query: Signal<Query>, layout: Signal<TableLayout>) -> Element {
+    let mut open = use_signal(|| false);
+    let mut tab = use_signal(|| 0usize);
+    rsx! {
+        div { class: "dd view-menu",
+            button {
+                class: "chip", aria_haspopup: "dialog", aria_expanded: *open.read(),
+                onclick: move |_| { let now = !*open.read(); open.set(now); },
+                span { class: "fi", aria_hidden: "true", dangerous_inner_html: ICON_VIEW }
+                span { class: "chip-label", "Vista" }
+            }
+            if *open.read() {
+                div { class: "dd-backdrop", onclick: move |_| open.set(false) }
+                div { class: "dd-menu dd-wide", role: "dialog", aria_label: "Vista de la tabla",
+                    div { class: "seg-tabs", role: "tablist",
+                        for (index, label) in ["Columnas y orden", "Vistas guardadas"].into_iter().enumerate() {
+                            button { class: if *tab.read() == index { "seg-tab active" } else { "seg-tab" }, role: "tab", onclick: move |_| tab.set(index), "{label}" }
+                        }
+                    }
+                    if *tab.read() == 0 { TableControls { query, layout } } else { SavedWorkViews { query, layout } }
+                }
+            }
         }
     }
 }

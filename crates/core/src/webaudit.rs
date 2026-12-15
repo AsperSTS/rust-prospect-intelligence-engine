@@ -420,6 +420,80 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn web_filter_counts_each_situation() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Db::open(config::AppPaths::at(temp.path()).unwrap()).unwrap();
+        let site = |id: &str, domain: &str| crate::Prospect {
+            id: id.into(),
+            nombre: id.into(),
+            sitio: if domain.is_empty() {
+                String::new()
+            } else {
+                format!("https://{domain}")
+            },
+            dominio: domain.into(),
+            ..Default::default()
+        };
+        db.import_records(vec![
+            site("a", ""),
+            site("b", "caido.mx"),
+            site("c", "flojo.mx"),
+            site("d", "bien.mx"),
+        ])
+        .await
+        .unwrap();
+        for (domain, status, audit) in [
+            ("caido.mx", "error", vec![]),
+            ("flojo.mx", "ok", vec![Issue::SinCelular]),
+            ("bien.mx", "ok", vec![]),
+        ] {
+            db.apply_enrichment(
+                domain.into(),
+                crate::enrich::Enrichment {
+                    status: status.into(),
+                    audit,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let count = |web: &str| {
+            let db = db.clone();
+            let web = web.to_owned();
+            async move {
+                db.page(crate::Query {
+                    view: crate::View::All,
+                    web,
+                    size: 50,
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .total
+            }
+        };
+        assert_eq!(
+            (
+                count("").await,
+                count("sin_sitio").await,
+                count("con_sitio").await,
+                count("no_abre").await,
+                count("mejorable").await
+            ),
+            (4, 1, 3, 1, 1)
+        );
+        assert!(
+            db.page(crate::Query {
+                web: "x".into(),
+                ..Default::default()
+            })
+            .await
+            .is_err()
+        );
+    }
+
     #[test]
     fn migration_5_is_additive_and_repeatable() {
         let c = Connection::open_in_memory().unwrap();

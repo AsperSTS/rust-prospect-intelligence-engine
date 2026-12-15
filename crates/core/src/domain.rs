@@ -379,6 +379,8 @@ pub struct Query {
     pub municipio: String,
     pub fit_min: i64,
     pub contactable: bool,
+    /// "", "sin_sitio", "con_sitio", "no_abre" or "mejorable".
+    pub web: String,
     pub page: usize,
     pub size: usize,
     pub order: QueryOrder,
@@ -395,6 +397,9 @@ impl Query {
             || self.size > 500
         {
             return Err(invalid("Filtros fuera de rango"));
+        }
+        if !["", "sin_sitio", "con_sitio", "no_abre", "mejorable"].contains(&self.web.as_str()) {
+            return Err(invalid("Filtro de sitio web inválido"));
         }
         if !self.state.is_empty() && !crate::config::STATES.contains(&self.state.as_str()) {
             return Err(invalid("Estado inválido"));

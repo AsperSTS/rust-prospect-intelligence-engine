@@ -66,7 +66,7 @@ impl TableColumn {
             Self::Entity => "Entidad",
             Self::Municipality => "Municipio",
             Self::Sector => "Giro",
-            Self::Fit => "Fit",
+            Self::Fit => "Compatibilidad",
             Self::Priority => "Prioridad",
             Self::State => "Estado",
             Self::Contact => "Contacto",

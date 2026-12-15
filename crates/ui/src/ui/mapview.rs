@@ -9,9 +9,37 @@ use prospect_core::{
 };
 use std::sync::Arc;
 
+const ICON_PIN: &str = r#"<svg viewBox="0 0 16 16"><path d="M8 14.5s4.5-4.2 4.5-7.7a4.5 4.5 0 0 0-9 0c0 3.5 4.5 7.7 4.5 7.7Z"/><circle cx="8" cy="6.8" r="1.6"/></svg>"#;
+const ICON_CENTER: &str = r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3"/></svg>"#;
+const ICON_FRAME: &str = r#"<svg viewBox="0 0 16 16"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg>"#;
+const ICON_CHART: &str =
+    r#"<svg viewBox="0 0 16 16"><path d="M2.5 13.5v-6M8 13.5v-10M13.5 13.5v-7"/></svg>"#;
+const ICON_X: &str = r#"<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>"#;
 const MAX_MARKERS: usize = 300;
 const MAX_LISTED: usize = 100;
 
+/// The filters of the shared bar, applied to what the map can know about a business.
+fn passes(q: &Query, b: &MapBusiness) -> bool {
+    let same = |wanted: &str, actual: &str| {
+        wanted.is_empty() || catalog::fold(wanted) == catalog::fold(actual)
+    };
+    let search = catalog::fold(q.search.trim());
+    (search.is_empty()
+        || catalog::fold(&b.name).contains(&search)
+        || catalog::fold(&b.giro).contains(&search)
+        || catalog::fold(&b.municipio).contains(&search))
+        && same(&q.giro, &b.giro)
+        && same(&q.municipio, &b.municipio)
+        && same(&q.entidad, &b.entidad)
+        && (q.state.is_empty() || q.state == b.estado)
+        && b.fit >= q.fit_min
+        && (!q.contactable || b.reachable())
+        && match q.web.as_str() {
+            "sin_sitio" => !b.has_site,
+            "con_sitio" => b.has_site,
+            _ => true,
+        }
+}
 fn directions_url(b: &MapBusiness) -> String {
     format!(
         "https://www.google.com/maps/dir/?api=1&destination={:.6},{:.6}",
@@ -65,26 +93,17 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
         radius_km: Some(5.0),
         ..Default::default()
     });
-    let mut search = use_signal(String::new);
     let mut show_intel = use_signal(|| false);
     let mut selected = use_signal(String::new);
     let mut placing = use_signal(|| false);
     let current = view();
     let rules = filter();
-    let query_fold = catalog::fold(&search.read());
-    let visible: Vec<MapBusiness> = if query_fold.is_empty() {
-        businesses.as_ref().clone()
-    } else {
-        businesses
-            .iter()
-            .filter(|b| {
-                catalog::fold(&b.name).contains(&query_fold)
-                    || catalog::fold(&b.giro).contains(&query_fold)
-                    || catalog::fold(&b.municipio).contains(&query_fold)
-            })
-            .cloned()
-            .collect()
-    };
+    let shared = ui.query.read().clone();
+    let visible: Vec<MapBusiness> = businesses
+        .iter()
+        .filter(|b| passes(&shared, b))
+        .cloned()
+        .collect();
     let summary = TerritorialSummary::compute(&visible);
     let layer: MarkerLayer = maps::markers(&visible, &current, &rules, MAX_MARKERS);
     let near = maps::nearby(
@@ -144,29 +163,32 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
         div { class:"map-screen",
             section { class:"panel map-stage", aria_label:"Mapa de negocios",
                 div { class:"map-bar",
-                    button { class:"button primary compact", aria_pressed:placing(), onclick:move |_|{let next=!*placing.peek();placing.set(next);},
+                    button { class:if placing() {"chip active"} else {"chip"}, aria_pressed:placing(), onclick:move |_|{let next=!*placing.peek();placing.set(next);},
+                        span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_PIN }
                         if placing() { "Cancelar marcado" } else { "Marcar mi ubicación" }
                     }
-                    button { class:"button secondary compact", disabled:user.is_none(), onclick:move |_|{
+                    button { class:"chip", disabled:user.is_none(), onclick:move |_|{
                         if let Some((lat,lon))=user {
                             let v=view.peek().centered(lat,lon);
                             let zoom=filter.peek().radius_km.map_or(15,|km|v.zoom_for_radius(lat,km));
                             view.set(Viewport{zoom,..v});
                         }
-                    }, "Centrar en mí" }
-                    button { class:"button secondary compact", disabled:frame_list.is_empty(), onclick:move |_|{
+                    }, span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_CENTER } "Centrar en mí" }
+                    button { class:"chip", disabled:frame_list.is_empty(), onclick:move |_|{
                         let size = *view.peek();
                         let next = maps::initial_view(None, &frame_list).sized(size.width, size.height);
                         view.set(next);
-                    }, "Encuadrar negocios" }
+                    }, span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_FRAME } "Encuadrar negocios" }
+                    span { class:"bar-sep", aria_hidden:"true" }
                     button {
-                        class: if show_intel() { "button primary compact" } else { "button secondary compact" },
+                        class: if show_intel() { "chip active" } else { "chip" },
                         disabled: businesses.is_empty(),
                         aria_pressed: show_intel(),
                         onclick: move |_| { let next = !*show_intel.peek(); show_intel.set(next); },
+                        span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_CHART }
                         if show_intel() { "Ocultar resumen" } else { "Resumen de zona" }
                     }
-                    if user.is_some() { button { class:"link-button small", onclick:move |_|remove_location(None), "Quitar ubicación" } }
+                    if user.is_some() { button { class:"chip clear", title:"Quitar mi ubicación", aria_label:"Quitar mi ubicación", onclick:move |_|remove_location(None), span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_X } } }
                     span { class:"muted small", role:"status",
                         "Mostrando {number(layer.shown)} de {number(layer.in_view)} en vista"
                     }
@@ -245,15 +267,8 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
             }
             aside { class:"panel map-side", aria_label:"Cerca de mí",
                 if let Some(b)=chosen.map(|i|visible[i].clone()) { BusinessCard { key:"{b.id}", profile, km:user.map(|o|maps::haversine_km(o,(b.lat,b.lon))), business:b, on_close:move |_|selected.set(String::new()) } }
-                div { class:"panel-heading", h2 { "Cerca de mí" } span { class:"badge", "{number(near.len())}" } }
+                div { class:"panel-heading", h2 { "Cerca de ti" } span { class:"badge", "{number(near.len())}" } }
                 div { class:"map-filters",
-                    input {
-                        class:"map-search",
-                        r#type:"search",
-                        placeholder:"Buscar nombre, giro o municipio…",
-                        value:"{search}",
-                        oninput:move |e| search.set(e.value()),
-                    }
                     div { class:"map-radius-row",
                         span { class:"muted small", "Radio:" }
                         div { class:"map-radius-pills", role:"group", aria_label:"Radio de búsqueda",
@@ -281,11 +296,6 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                             }
                         }
                     }
-                    label { class:"check-label", input { r#type:"checkbox", checked:rules.reachable, onchange:move |e|filter.write().reachable=e.checked() } "Con WhatsApp o teléfono" }
-                    label { class:"check-label", input { r#type:"checkbox", checked:rules.without_site, onchange:move |e|filter.write().without_site=e.checked() } "Sin sitio web declarado" }
-                    label { class:"map-fit-row", span { "Encaje mínimo" } select { onchange:move |e|filter.write().min_fit=e.value().parse().unwrap_or(0),
-                        option { value:"0", "Cualquiera" } option { value:"{maps::MEDIUM_FIT}", "Medio o alto" } option { value:"{maps::HIGH_FIT}", "Sólo alto" }
-                    } }
                     if user.is_none() { p { class:"muted small", "Marca tu ubicación para activar el radio y ordenar por distancia." } }
                 }
                 div { class:"map-list",
