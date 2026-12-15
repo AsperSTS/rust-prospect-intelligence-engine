@@ -208,10 +208,30 @@ impl Db {
         })
         .await
     }
+    /// Estados (entidades) y etapas que sí existen en los datos descargados.
+    pub async fn present_filters(&self) -> Result<(Vec<String>, Vec<String>)> {
+        self.memoized("present_filters".into(), |c| {
+            let get = |column: &str| -> Result<Vec<String>> {
+                let mut st = c.prepare(&format!(
+                    "SELECT DISTINCT {column} FROM prospectos WHERE COALESCE({column},'')<>''"
+                ))?;
+                Ok(st
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?)
+            };
+            Ok((get("entidad")?, get("estado")?))
+        })
+        .await
+    }
     pub async fn dimensions(&self) -> Result<(Vec<String>, Vec<String>)> {
         self.dimensions_for(String::new()).await
     }
     pub async fn dimensions_for(&self, entity: String) -> Result<(Vec<String>, Vec<String>)> {
+        let entity = if entity.contains('|') {
+            String::new()
+        } else {
+            entity
+        };
         self.memoized(format!("dimensions:{entity}"), move|c|{let get=|column:&str|->Result<Vec<String>>{let mut st=c.prepare(&format!("SELECT DISTINCT {column} FROM prospectos WHERE (?='' OR entidad=?) AND COALESCE({column},'')<>'' ORDER BY {column}"))?;Ok(st.query_map(params![entity,entity],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)};let mut giros=get("giro")?;
             // Each offer may classify the same business under its own giro.
             let mut st=c.prepare("SELECT DISTINCT json_extract(s.analysis_json,'$.giro') FROM profile_scores s JOIN prospectos p ON p.id=s.prospect_id WHERE (?='' OR p.entidad=?)")?;
@@ -485,6 +505,7 @@ pub fn initialize(c: &mut Connection, paths: &AppPaths) -> Result<()> {
     crate::workspace::initialize(&tx)?;
     crate::ai::initialize(&tx)?;
     crate::webaudit::initialize(&tx)?;
+    crate::assist::initialize(&tx)?;
     tx.execute(
         "UPDATE jobs SET status='interrupted' WHERE status='running'",
         [],
@@ -680,9 +701,13 @@ fn predicates(q: &Query) -> (String, Vec<Value>) {
         ("p.municipio", &q.municipio),
         ("p.entidad", &q.entidad),
     ] {
-        if !value.is_empty() {
-            clauses.push(format!("{col}=?"));
-            args.push(value.clone().into());
+        let wanted = value
+            .split('|')
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>();
+        if !wanted.is_empty() {
+            clauses.push(format!("{col} IN ({})", vec!["?"; wanted.len()].join(",")));
+            args.extend(wanted.into_iter().map(|v| v.to_owned().into()));
         }
     }
     clauses.push("COALESCE(s.fit_score,p.fit_score)>=?".into());

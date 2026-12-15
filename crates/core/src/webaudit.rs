@@ -528,4 +528,65 @@ mod tests {
             println!("{domain}: {} {:?}", d.verdict.label(), d.issues);
         }
     }
+
+    #[tokio::test]
+    async fn several_states_can_be_selected_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Db::open(config::AppPaths::at(temp.path()).unwrap()).unwrap();
+        let at = |id: &str, entidad: &str| crate::Prospect {
+            id: id.into(),
+            nombre: id.into(),
+            entidad: entidad.into(),
+            ..Default::default()
+        };
+        db.import_records(vec![
+            at("a", "Puebla"),
+            at("b", "Nuevo León"),
+            at("c", "Jalisco"),
+        ])
+        .await
+        .unwrap();
+        let total = |entidad: &str| {
+            let db = db.clone();
+            let entidad = entidad.to_owned();
+            async move {
+                db.page(crate::Query {
+                    view: crate::View::All,
+                    entidad,
+                    size: 50,
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .total
+            }
+        };
+        assert_eq!(total("").await, 3);
+        assert_eq!(total("Puebla").await, 1);
+        assert_eq!(total("Puebla|Nuevo León").await, 2);
+        let (entities, _) = db.present_filters().await.unwrap();
+        assert_eq!(entities.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn map_rows_keep_stage_and_specific_activity() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Db::open(config::AppPaths::at(temp.path()).unwrap()).unwrap();
+        db.import_records(vec![crate::Prospect {
+            id: "m".into(),
+            nombre: "m".into(),
+            estado: "revisado".into(),
+            clase_id: "722514".into(),
+            clase_actividad: "Restaurantes de autoservicio".into(),
+            latitud: Some(19.0),
+            longitud: Some(-98.2),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let rows = db.map_businesses(crate::Profile::MiOferta).await.unwrap();
+        assert_eq!(rows[0].estado, "nuevo");
+        assert_eq!(rows[0].actividad_or_giro(), "Restaurantes de autoservicio");
+        assert_eq!(rows[0].clase_id, "722514");
+    }
 }

@@ -2,6 +2,7 @@
 pub mod ai;
 pub mod analytics;
 pub mod archive;
+pub mod assist;
 pub mod catalog;
 pub mod config;
 pub mod contacts;

@@ -1,7 +1,7 @@
 .slippy{position:relative;width:100%;height:100%;min-height:240px;overflow:hidden;background:var(--surface-2,#eef2f5);user-select:none;-webkit-user-select:none}
 .slippy-svg{position:absolute;inset:0;pointer-events:none}
-.slippy-surface{position:absolute;inset:0;cursor:grab;touch-action:none}
-.slippy-surface:active{cursor:grabbing}
+.slippy-surface{position:absolute;inset:0;touch-action:none}
+
 .slippy.placing .slippy-surface{cursor:crosshair}
 .slippy-zoom{position:absolute;top:10px;right:10px;display:flex;flex-direction:column;gap:4px}
 .slippy-zoom .icon-button{width:36px;height:36px;padding:0;font-size:18px}
@@ -20,7 +20,7 @@
 .location-picker .slippy{min-height:0}
 .map-screen{display:grid;grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:minmax(0,1fr);gap:12px;flex:1;min-height:460px}
 .map-stage{position:relative;display:flex;flex-direction:column;min-height:0}
-.map-stage>.slippy{flex:1;height:auto;min-height:0}
+.map-stage>.map-canvas{flex:1}
 .map-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border)}
 .map-legend{display:flex;gap:10px;margin-left:auto;font-size:11px;color:var(--muted)}
 .map-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
@@ -61,3 +61,11 @@
 .map-card p{margin:2px 0;font-size:12px}
 .map-card .action-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 @media(max-width:900px){.map-screen{grid-template-columns:1fr;grid-template-rows:420px auto}}
+.map-canvas{position:relative;flex:1;min-height:0;display:flex}
+.map-canvas>.slippy{flex:1;height:auto;min-height:0}
+.map-popup{position:absolute;z-index:5;width:322px;max-height:320px;overflow:auto;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 10px 30px #12141640;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.map-popup .map-card{border:0;padding:0;margin:0;background:none;box-shadow:none}
+.slippy-surface{cursor:default}
+.slippy-surface.hot{cursor:pointer}
+.slippy-surface.dragging{cursor:grabbing}
+.slippy.placing .slippy-surface{cursor:crosshair}

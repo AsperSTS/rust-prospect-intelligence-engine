@@ -65,6 +65,8 @@ pub enum Task {
     Contact,
     Brief,
     Rewrite,
+    Options,
+    Batch,
 }
 impl Task {
     pub fn id(self) -> &'static str {
@@ -72,6 +74,8 @@ impl Task {
             Self::Contact => "contacto",
             Self::Brief => "resumen",
             Self::Rewrite => "redaccion",
+            Self::Options => "opciones",
+            Self::Batch => "lote",
         }
     }
     fn prompt(self) -> &'static PromptFile {
@@ -87,10 +91,19 @@ impl Task {
             toml::from_str(include_str!("../../../config/prompts/redaccion.toml"))
                 .expect("Prompt redaccion")
         });
+        static OPTIONS: LazyLock<PromptFile> = LazyLock::new(|| {
+            toml::from_str(include_str!("../../../config/prompts/opciones.toml"))
+                .expect("Prompt opciones")
+        });
+        static BATCH: LazyLock<PromptFile> = LazyLock::new(|| {
+            toml::from_str(include_str!("../../../config/prompts/lote.toml")).expect("Prompt lote")
+        });
         match self {
             Self::Contact => &CONTACT,
             Self::Brief => &BRIEF,
             Self::Rewrite => &REWRITE,
+            Self::Options => &OPTIONS,
+            Self::Batch => &BATCH,
         }
     }
     pub fn version(self) -> u32 {
@@ -326,7 +339,7 @@ fn json_object(text: &str) -> Option<&str> {
     (end > start).then(|| &text[start..=end])
 }
 
-fn strict<T: DeserializeOwned>(text: &str) -> Result<T> {
+pub(crate) fn strict<T: DeserializeOwned>(text: &str) -> Result<T> {
     json_object(text)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .ok_or_else(|| {
@@ -356,7 +369,7 @@ pub async fn usage_today(db: &Db, settings: &Settings) -> Result<(u32, u32)> {
 pub const BUDGET_EXHAUSTED: &str =
     "Se agotó el límite diario de llamadas a Gemini. Súbelo en Ajustes → Mi oferta o sigue mañana.";
 
-fn reserve_call(c: &Connection, limit: u32) -> Result<()> {
+pub(crate) fn reserve_call(c: &Connection, limit: u32) -> Result<()> {
     let day = config::today().to_string();
     c.execute(
         "INSERT INTO ai_usage(day,calls) VALUES(?,0) ON CONFLICT(day) DO NOTHING",
@@ -373,14 +386,14 @@ fn reserve_call(c: &Connection, limit: u32) -> Result<()> {
     }
 }
 
-struct Outcome<T> {
-    value: T,
-    sources: Vec<Source>,
-    cached: bool,
+pub(crate) struct Outcome<T> {
+    pub(crate) value: T,
+    pub(crate) sources: Vec<Source>,
+    pub(crate) cached: bool,
 }
 
 /// Cache → budget → one bounded request → strict JSON → validated → cached.
-async fn run<T: DeserializeOwned + Serialize>(
+pub(crate) async fn run<T: DeserializeOwned + Serialize>(
     db: &Db,
     client: &GeminiClient,
     settings: &Settings,
@@ -449,13 +462,13 @@ async fn run<T: DeserializeOwned + Serialize>(
     })
 }
 
-fn short(text: &str, max: usize) -> String {
+pub(crate) fn short(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     flat.chars().take(max).collect()
 }
 
 /// Public data only: DENUE fields and public website text.
-async fn public_values(
+pub(crate) async fn public_values(
     db: &Db,
     settings: &Settings,
     id: &str,
@@ -1384,7 +1397,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (estado.as_str(), notas.as_str(), interactions, version),
-            ("contactado", "nota previa", 1, 5)
+            ("contactado", "nota previa", 1, 6)
         );
         assert!(discovered(&db, "old".into()).await.unwrap().is_empty());
     }

@@ -11,7 +11,7 @@ const ICON_MAP: &str = r#"<svg viewBox="0 0 16 16"><path d="m2 4 4-1.5L10 4l4-1.
 const ICON_GAUGE: &str = r#"<svg viewBox="0 0 16 16"><path d="M2.5 11.5a5.5 5.5 0 1 1 11 0"/><path d="m8 11 2.5-3.5"/></svg>"#;
 const ICON_PHONE: &str = r#"<svg viewBox="0 0 16 16"><path d="M4 2h2.2l1 3-1.4 1a7 7 0 0 0 3.2 3.2l1-1.4 3 1V12A1.5 1.5 0 0 1 12.5 13.5 9.5 9.5 0 0 1 2.5 3.5 1.5 1.5 0 0 1 4 2Z"/></svg>"#;
 const ICON_GLOBE: &str = r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/></svg>"#;
-const ICON_CLEAR: &str = r#"<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>"#;
+const ICON_CLEAR: &str = r#"<svg viewBox="0 0 16 16"><path d="M2 3h10L8 8v4.500l-2-1V8Z"/><path d="m10.500 10.500 3.500 3.500M14 10.500 10.500 14"/></svg>"#;
 const ICON_CHEVRON: &str = r#"<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>"#;
 
 const WEB_OPTIONS: [(&str, &str); 4] = [
@@ -34,14 +34,22 @@ fn Dropdown(
     onpick: EventHandler<String>,
     #[props(default)] searchable: bool,
 ) -> Element {
+    let picked = value
+        .split('|')
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let mut open = use_signal(|| false);
     let mut filter = use_signal(String::new);
     let active = !value.is_empty();
-    let shown = options
-        .iter()
-        .find(|(v, _)| *v == value)
-        .map(|(_, l)| l.clone())
-        .unwrap_or_else(|| value.clone());
+    let shown = match picked.as_slice() {
+        [one] => options
+            .iter()
+            .find(|(v, _)| v == one)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| one.clone()),
+        many => format!("{} seleccionados", many.len()),
+    };
     let needle = filter.read().to_lowercase();
     let visible = options
         .iter()
@@ -69,8 +77,16 @@ fn Dropdown(
                     div { class: "dd-list",
                         button { class: if !active { "dd-opt selected" } else { "dd-opt" }, onclick: move |_| { onpick.call(String::new()); open.set(false); }, "Todos" }
                         for (v, l) in visible {
-                            { let pick = v.clone(); let selected = v == value; rsx! {
-                                button { class: if selected { "dd-opt selected" } else { "dd-opt" }, role: "option", onclick: move |_| { onpick.call(pick.clone()); open.set(false); }, "{l}" }
+                            { let pick = v.clone(); let selected = picked.contains(&v); let current = picked.clone(); rsx! {
+                                button { class: if selected { "dd-opt selected" } else { "dd-opt" }, role: "option", aria_selected: selected,
+                                    onclick: move |_| {
+                                        let mut next = current.clone();
+                                        if let Some(at) = next.iter().position(|x| *x == pick) { next.remove(at); } else { next.push(pick.clone()); }
+                                        onpick.call(next.join("|"));
+                                    },
+                                    span { class: "dd-check", aria_hidden: "true", if selected { "✓" } }
+                                    "{l}"
+                                }
                             } }
                         }
                     }
@@ -93,12 +109,25 @@ pub(super) fn FilterBar(
             .map(|g| (g.clone(), g))
             .collect::<Vec<_>>()
     };
+    let ui = use_context::<UiState>();
+    let db = consume_context::<Services>().db;
+    let present = use_cached_read(
+        move || format!("{}|present_filters", ui.revision.read()),
+        move || {
+            let _ = *ui.revision.read();
+            let db = db.clone();
+            async move { db.present_filters().await.map_err(|e| e.to_string()) }
+        },
+    );
+    let (present_entities, present_states) = present.value().unwrap_or_default();
     let states = STATES
         .iter()
+        .filter(|s| present_states.iter().any(|p| p == **s) || q.state == **s)
         .map(|s| ((*s).to_owned(), (*s).to_owned()))
         .collect::<Vec<_>>();
     let entities = ENTITIES
         .iter()
+        .filter(|(_, n)| present_entities.iter().any(|p| p == n) || q.entidad == *n)
         .map(|(_, n)| ((*n).to_owned(), (*n).to_owned()))
         .collect::<Vec<_>>();
     let fits = [0, 50, 70, 85].map(|n| {

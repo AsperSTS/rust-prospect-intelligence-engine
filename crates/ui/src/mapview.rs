@@ -118,6 +118,8 @@ pub(crate) fn SlippyMap(
     let mut failed = use_signal(|| false);
     let mut retry = use_signal(|| 0u32);
     let mut drag = use_signal(|| None::<Drag>);
+    let mut hot = use_signal(|| false);
+    let hit_markers = layer.markers.clone();
     let mut wheel = use_signal(|| (0.0f64, None::<Instant>));
     let wanted = use_memo(move || {
         view.read()
@@ -199,7 +201,7 @@ pub(crate) fn SlippyMap(
                 }
             }
             div {
-                class: "slippy-surface",
+                class: if drag.read().is_some_and(|d| d.moved) { "slippy-surface dragging" } else if *hot.read() { "slippy-surface hot" } else { "slippy-surface" },
                 tabindex: "0",
                 role: "application",
                 aria_label: "Mapa de calles. Arrastra para moverte; usa flechas, más y menos.",
@@ -211,7 +213,12 @@ pub(crate) fn SlippyMap(
                     }
                 },
                 onmousemove: move |e| {
-                    let Some(mut d) = *drag.peek() else { return };
+                    let Some(mut d) = *drag.peek() else {
+                        let p = e.element_coordinates();
+                        let over = maps::marker_at(&hit_markers, p.x, p.y).is_some();
+                        if over != *hot.peek() { hot.set(over); }
+                        return;
+                    };
                     if !e.held_buttons().contains(MouseButton::Primary) {
                         drag.set(None);
                         return;
@@ -231,7 +238,7 @@ pub(crate) fn SlippyMap(
                         on_click.call((p.x, p.y));
                     }
                 },
-                onmouseleave: move |_| drag.set(None),
+                onmouseleave: move |_| { drag.set(None); hot.set(false); },
                 onwheel: move |e| {
                     e.prevent_default();
                     let delta = match e.delta() {

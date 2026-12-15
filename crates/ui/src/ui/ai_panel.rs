@@ -2,6 +2,7 @@
 //! Everything here suggests; the user confirms contacts, edits and sends by hand.
 use super::*;
 use prospect_core::ai::{self, GeminiClient};
+use prospect_core::assist;
 
 fn gemini(db: &Db) -> std::result::Result<Option<GeminiClient>, String> {
     GeminiClient::from_paths(&db.paths).map_err(|e| e.to_string())
@@ -29,193 +30,28 @@ fn open_business(mut ui: UiState, profile: Profile, id: String, nombre: String) 
     ui.screen.set(Screen::Base);
 }
 
-#[derive(Clone, PartialEq)]
-struct AiContextData {
-    contacts: Vec<ai::DiscoveredContact>,
-    brief: Option<ai::Brief>,
-    has_key: bool,
-}
+const ICON_SPARK: &str = r#"<svg viewBox="0 0 16 16"><path d="M8 1.5 9.6 6.4 14.5 8 9.6 9.6 8 14.5 6.4 9.6 1.5 8 6.4 6.4Z"/></svg>"#;
 
-/// Pre-contact brief and discovered contact channels for one business.
-#[component]
-pub(super) fn AiContext(id: String) -> Element {
-    let db = consume_context::<Services>().db;
-    let mut ui = use_context::<UiState>();
-    let mut local = use_signal(|| 0u64);
-    let mut working = use_signal(|| None::<&'static str>);
-    let mut status = use_signal(String::new);
-    let resource_id = id.clone();
-    let resource_db = db.clone();
-    let data = use_resource(move || {
-        let _ = *local.read();
-        let _ = *ui.revision.read();
-        let id = resource_id.clone();
-        let db = resource_db.clone();
-        async move {
-            Ok::<_, String>(AiContextData {
-                contacts: ai::discovered(&db, id.clone())
-                    .await
-                    .map_err(|e| e.to_string())?,
-                brief: ai::latest_brief(&db, id).await.map_err(|e| e.to_string())?,
-                has_key: gemini(&db)?.is_some(),
-            })
-        }
-    });
-    let Some(Ok(d)) = data.read().as_ref().cloned() else {
-        return rsx! {};
-    };
-    let busy = working.read().is_some();
-    let mut run = move |task: &'static str| {
-        let db = db.clone();
-        let id = id.clone();
-        let settings = ui.settings.read().clone();
-        working.set(Some(task));
-        status.set(String::new());
-        spawn(async move {
-            let result = off_ui(async move {
-                let client = gemini(&db)?.ok_or_else(|| NO_KEY.to_owned())?;
-                if task == "contacto" {
-                    let r = ai::discover_contacts(&db, &client, &settings, &id)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(match (r.added, r.cached) {
-                        (0, true) => {
-                            "Ya se había buscado este negocio; no hay datos nuevos.".to_owned()
-                        }
-                        (0, false) => format!(
-                            "Sin contactos confiables con fuente.{}",
-                            if r.notes.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" {}", r.notes)
-                            }
-                        ),
-                        (n, _) => format!(
-                            "{n} dato(s) nuevo(s) sin verificar. Revisa la fuente y confirma."
-                        ),
-                    })
-                } else {
-                    ai::brief(&db, &client, &settings, &id)
-                        .await
-                        .map(|_| String::new())
-                        .map_err(|e| e.to_string())
-                }
-            })
-            .await;
-            working.set(None);
-            status.set(result.unwrap_or_else(|e| e));
-            local += 1;
-        });
-    };
-    let mut run_brief = run.clone();
-    let review_db = consume_context::<Services>().db;
-    rsx! {
-        div { class: "hypothesis ai-brief",
-            h3 { class: "section-title", "Resumen con IA" }
-            if let Some(b) = d.brief.clone() {
-                p { strong { "Qué hacen: " } "{b.que_hacen}" }
-                p { strong { "Dolor probable: " } "{b.dolor_probable}" }
-                p { strong { "Para abrir la conversación:" } }
-                ul { for q in b.preguntas.iter() { li { "{q}" } } }
-                if !b.demo.is_empty() {
-                    {
-                        let link = b.demo.clone();
-                        rsx! {
-                            button {
-                                class: "link-button small",
-                                onclick: move |_| if let Err(e) = open_link(&link) { ui.toast.set(e); },
-                                "Demo sugerida ↗"
-                            }
-                        }
-                    }
-                }
-                p { class: "muted small", "Sugerencia de la IA con confianza {b.confianza.id()}. Verifícala antes de usarla." }
-                p { class: "muted small", "Basada en: {b.base}" }
-            }
-            button {
-                class: "button secondary compact",
-                disabled: busy || !d.has_key,
-                onclick: move |_| run_brief("resumen"),
-                if *working.read() == Some("resumen") { "Resumiendo…" } else if d.brief.is_some() { "Actualizar resumen" } else { "Resumir con IA" }
-            }
-        }
-        div { class: "ai-contacts",
-            h3 { class: "section-title", "Contactos" }
-            for c in d.contacts.iter().cloned() {
-                {
-                    let source = c.source_url.clone();
-                    let value_link = c.value.clone();
-                    let is_link = c.value.starts_with("http");
-                    let confirmed = c.status == "confirmado";
-                    let (db_ok, db_no) = (review_db.clone(), review_db.clone());
-                    rsx! {
-                        div { key: "{c.id}", class: "evidence",
-                            strong { "{ai::Channel::label(&c.channel)}" }
-                            p { "{c.value}" }
-                            span { class: "muted small",
-                                if confirmed { "Confirmado" } else { "Sin verificar" }
-                                ", confianza {c.confidence}."
-                                if !c.cited { " La búsqueda no citó esta fuente." }
-                            }
-                            div { class: "action-row",
-                                button {
-                                    class: "link-button small",
-                                    onclick: move |_| if let Err(e) = open_link(&source) { ui.toast.set(e); },
-                                    "Ver fuente ↗"
-                                }
-                                if is_link {
-                                    button {
-                                        class: "link-button small",
-                                        onclick: move |_| if let Err(e) = open_link(&value_link) { ui.toast.set(e); },
-                                        "Abrir ↗"
-                                    }
-                                }
-                                if !confirmed {
-                                    button {
-                                        class: "button secondary compact",
-                                        onclick: move |_| {
-                                            let db = db_ok.clone();
-                                            spawn(async move {
-                                                match ai::review_contact(&db, c.id, true).await {
-                                                    Ok(()) => ui.revision += 1,
-                                                    Err(e) => ui.toast.set(e.to_string()),
-                                                }
-                                            });
-                                        },
-                                        "Confirmar"
-                                    }
-                                }
-                                button {
-                                    class: "link-button small",
-                                    onclick: move |_| {
-                                        let db = db_no.clone();
-                                        spawn(async move {
-                                            match ai::review_contact(&db, c.id, false).await {
-                                                Ok(()) => local += 1,
-                                                Err(e) => ui.toast.set(e.to_string()),
-                                            }
-                                        });
-                                    },
-                                    "Descartar"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            button {
-                class: "button secondary compact",
-                disabled: busy || !d.has_key,
-                onclick: move |_| run("contacto"),
-                if *working.read() == Some("contacto") { "Buscando…" } else { "Buscar contactos con IA" }
-            }
-            if !d.has_key { p { class: "muted small", "{NO_KEY}" } }
-            if !status.read().is_empty() { p { class: "small", role: "status", "{status}" } }
-        }
+fn fact_label(key: &str) -> &str {
+    match key {
+        "nombre" => "nombre",
+        "actividad" => "giro",
+        "lugar" => "ubicación",
+        "tamano" => "tamaño",
+        "quien_escribe" => "tu nombre",
+        "oferta" => "tu oferta",
+        "senales_publicas" => "texto público",
+        "diagnostico_web" => "revisión del sitio",
+        "guion_dolor" | "guion_solucion" | "guion_ejemplo" => "guion del giro",
+        "precio_desde" => "tu precio",
+        "enlace" => "tu enlace",
+        "historial" => "historial",
+        "mensaje_anterior" => "mensaje anterior",
+        other => other,
     }
 }
 
-/// "Mejorar con IA" and "Agregar enlace" for the editable draft.
+/// "Sugerir con IA": four options in one call, built only from the business's saved data.
 #[component]
 pub(super) fn DraftTools(
     prospect: Prospect,
@@ -228,6 +64,8 @@ pub(super) fn DraftTools(
     let db = consume_context::<Services>().db;
     let mut ui = use_context::<UiState>();
     let mut working = use_signal(|| false);
+    let mut local = use_signal(|| 0u64);
+    let mut open_list = use_signal(|| false);
     let settings = ui.settings.read().clone();
     let has_key = db.paths.secrets().is_ok_and(|s| !s.gemini.is_empty());
     let link = prospect_core::niche::ref_link(&settings, &prospect);
@@ -237,43 +75,60 @@ pub(super) fn DraftTools(
         replaced.set(Some(text));
         epoch += 1;
     };
-    rsx! {
+    let saved_db = db.clone();
+    let (saved_id, saved_channel) = (prospect.id.clone(), channel.clone());
+    let saved = use_resource(move || {
+        let _ = *local.read();
+        let (db, id, channel) = (saved_db.clone(), saved_id.clone(), saved_channel.clone());
+        async move { assist::saved(&db, id, channel).await.unwrap_or_default() }
+    });
+    let options = saved.read().clone().unwrap_or_default();
+    let title = if channel == "seguimiento" {
+        "Cuatro opciones de seguimiento con lo que ya sabemos de este negocio y tu historial."
+    } else {
+        "Cuatro opciones de este mensaje, escritas solo con los datos guardados del negocio."
+    };
+    rsx! { div { class: "suggestion-wrap",
         div { class: "action-row",
             button {
-                class: "button secondary compact",
+                class: "button secondary compact with-icon",
                 disabled: *working.read() || !has_key,
-                title: if has_key { "Reescribe con el guion del nicho y el resumen; luego lo revisas tú." } else { NO_KEY },
+                title: if has_key { title } else { NO_KEY },
                 onclick: move |_| {
                     let db = db.clone();
                     let settings = ui.settings.read().clone();
                     let id = prospect.id.clone();
                     let draft = body.read().clone();
-                    let subj = subject.read().clone();
                     let channel = channel.clone();
                     working.set(true);
                     spawn(async move {
                         let result = off_ui(async move {
                             let client = gemini(&db)?.ok_or_else(|| NO_KEY.to_owned())?;
-                            ai::rewrite(&db, &client, &settings, &id, &channel, &draft, &subj)
+                            assist::suggest(&db, &client, &settings, &id, &channel, &draft)
                                 .await
                                 .map_err(|e| e.to_string())
                         })
                         .await;
                         working.set(false);
                         match result {
-                            Ok((text, problems)) => {
-                                replace(text);
-                                ui.toast.set(if problems.is_empty() {
-                                    "Borrador mejorado. Revísalo antes de enviarlo.".into()
-                                } else {
-                                    "Borrador mejorado con avisos: corrígelos antes de enviar.".into()
-                                });
+                            Ok(_) => {
+                                local += 1;
+                                open_list.set(true);
                             }
                             Err(e) => ui.toast.set(e),
                         }
                     });
                 },
-                if *working.read() { "Mejorando…" } else { "Mejorar con IA" }
+                span { class: "fi", aria_hidden: "true", dangerous_inner_html: ICON_SPARK }
+                if *working.read() { "Pensando…" } else if options.is_empty() { "Sugerir con IA" } else { "Sugerir de nuevo" }
+            }
+            if !options.is_empty() {
+                button {
+                    class: "button secondary compact",
+                    aria_expanded: *open_list.read(),
+                    onclick: move |_| { let now = !*open_list.read(); open_list.set(now); },
+                    "Ver opciones ({options.len()})"
+                }
             }
             if let Some(link) = link {
                 button {
@@ -287,7 +142,40 @@ pub(super) fn DraftTools(
                 }
             }
         }
-    }
+        if !options.is_empty() && *open_list.read() {
+            div { class: "suggestions", role: "list", aria_label: "Opciones de la IA",
+                div { class: "suggestions-head",
+                    strong { "Opciones de la IA" }
+                    button { class: "icon-tool ghost", title: "Cerrar", aria_label: "Cerrar opciones", onclick: move |_| open_list.set(false),
+                        span { class: "fi", aria_hidden: "true", dangerous_inner_html: r#"<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>"# }
+                    }
+                }
+                for (n, option) in options.iter().cloned().enumerate() {
+                    {
+                        let text = option.mensaje.clone();
+                        let asunto = option.asunto.clone();
+                        let used = option.usa.iter().map(|k| fact_label(k)).collect::<Vec<_>>().join(", ");
+                        rsx! {
+                            div { key: "{n}", class: "suggestion", role: "listitem",
+                                p { class: "suggestion-text", "{option.mensaje}" }
+                                if !used.is_empty() { span { class: "muted small", "Usa: {used}" } }
+                                for problem in option.problemas.iter() { span { class: "small warn", "{problem}" } }
+                                button {
+                                    class: "button secondary compact",
+                                    onclick: move |_| {
+                                        if !asunto.is_empty() { subject.set(asunto.clone()); }
+                                        replace(text.clone());
+                                        open_list.set(false);
+                                    },
+                                    "Usar esta"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } }
 }
 
 #[derive(Clone, PartialEq)]
@@ -328,14 +216,13 @@ pub(super) fn TodayAi(profile: Profile) -> Element {
     if !d.has_key && d.pending.is_empty() {
         return rsx! {};
     }
-    let goal = 20usize;
     rsx! {
         div { class: "ai-today",
             if d.has_key {
                 button {
-                    class: "button secondary compact",
+                    class: "button secondary compact with-icon",
                     disabled: *working.read(),
-                    title: "Busca Facebook, Maps, WhatsApp o sitio de los {goal} negocios con mejor prioridad que no tienen contacto.",
+                    title: "Redacta de una vez el primer mensaje de los mejores negocios de hoy con teléfono o correo. Tú los revisas y envías.",
                     onclick: move |_| {
                         let db = db.clone();
                         let settings = ui.settings.read().clone();
@@ -344,16 +231,14 @@ pub(super) fn TodayAi(profile: Profile) -> Element {
                         spawn(async move {
                             let result = off_ui(async move {
                                 let client = gemini(&db)?.ok_or_else(|| NO_KEY.to_owned())?;
-                                let ids = ai::discovery_candidates(&db, profile, goal).await.map_err(|e| e.to_string())?;
-                                if ids.is_empty() {
-                                    return Ok("No hay negocios nuevos sin contacto por buscar.".to_owned());
-                                }
-                                let total = ids.len();
-                                let r = ai::discover_batch(&db, &client, &settings, ids).await.map_err(|e| e.to_string())?;
-                                let mut text = format!("Busqué {} de {total} negocios: {} dato(s) por revisar.", r.searched, r.added);
-                                if r.stopped_by_budget { text.push_str(" Se detuvo por el límite diario."); }
-                                if r.failed > 0 { text.push_str(&format!(" {} fallaron: {}", r.failed, r.last_error)); }
-                                Ok(text)
+                                let r = assist::prepare_today(&db, &client, &settings, profile, 10).await.map_err(|e| e.to_string())?;
+                                Ok(if r.requested == 0 {
+                                    "No hay negocios nuevos con contacto y sin borrador.".to_owned()
+                                } else if r.skipped > 0 {
+                                    format!("{} borradores listos, {} descartados por citar datos que no existen. Ábrelos desde la lista.", r.saved, r.skipped)
+                                } else {
+                                    format!("{} borradores listos. Ábrelos desde la lista.", r.saved)
+                                })
                             })
                             .await;
                             working.set(false);
@@ -361,7 +246,8 @@ pub(super) fn TodayAi(profile: Profile) -> Element {
                             ui.revision += 1;
                         });
                     },
-                    if *working.read() { "Buscando contactos…" } else { "Buscar contacto para los {goal} de hoy" }
+                    span { class: "fi", aria_hidden: "true", dangerous_inner_html: ICON_SPARK }
+                    if *working.read() { "Redactando…" } else { "Preparar mensajes de hoy" }
                 }
                 span { class: "muted small", "IA hoy: {d.used}/{d.limit}" }
             }

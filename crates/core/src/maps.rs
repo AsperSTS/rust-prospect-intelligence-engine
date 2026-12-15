@@ -268,6 +268,9 @@ pub struct MapBusiness {
     pub whatsapp: String,
     pub has_site: bool,
     pub estado: String,
+    /// SCIAN class code and its activity name, e.g. "722514" and "Restaurantes de autoservicio".
+    pub clase_id: String,
+    pub actividad: String,
 }
 impl MapBusiness {
     /// `None` when the record has no usable coordinates.
@@ -295,7 +298,17 @@ impl MapBusiness {
             whatsapp,
             has_site: !p.sitio.trim().is_empty(),
             estado: p.estado.clone(),
+            clase_id: p.clase_id.clone(),
+            actividad: p.clase_actividad.clone(),
         })
+    }
+    /// The specific activity when known, otherwise the broader giro.
+    pub fn actividad_or_giro(&self) -> &str {
+        if self.actividad.trim().is_empty() {
+            &self.giro
+        } else {
+            &self.actividad
+        }
     }
     pub fn reachable(&self) -> bool {
         !self.phone.is_empty() || !self.whatsapp.is_empty()
@@ -305,7 +318,7 @@ impl Db {
     /// Located establishments for one offer, most relevant first. Discarded ones stay out.
     pub async fn map_businesses(&self, profile: Profile) -> crate::Result<Arc<Vec<MapBusiness>>> {
         self.memoized(format!("map:{}", profile.id()), move |c| {
-            let mut statement = c.prepare("SELECT p.id,p.nombre,p.entidad,p.municipio,p.direccion,p.telefono,p.whatsapp,p.sitio,p.latitud,p.longitud,COALESCE(json_extract(s.analysis_json,'$.giro'),p.giro) AS giro,COALESCE(s.fit_score,p.fit_score) AS fit_score,COALESCE(s.priority_score,p.priority_score) AS priority_score FROM prospectos p LEFT JOIN profile_scores s ON s.prospect_id=p.id AND s.profile_id=? WHERE p.latitud IS NOT NULL AND p.longitud IS NOT NULL AND COALESCE(p.estado,'') NOT IN ('descartado','no_interesado') ORDER BY COALESCE(s.priority_score,p.priority_score) DESC,COALESCE(s.fit_score,p.fit_score) DESC,p.id")?;
+            let mut statement = c.prepare("SELECT p.id,p.nombre,p.estado,p.clase_id,p.clase_actividad,p.entidad,p.municipio,p.direccion,p.telefono,p.whatsapp,p.sitio,p.latitud,p.longitud,COALESCE(json_extract(s.analysis_json,'$.giro'),p.giro) AS giro,COALESCE(s.fit_score,p.fit_score) AS fit_score,COALESCE(s.priority_score,p.priority_score) AS priority_score FROM prospectos p LEFT JOIN profile_scores s ON s.prospect_id=p.id AND s.profile_id=? WHERE p.latitud IS NOT NULL AND p.longitud IS NOT NULL AND COALESCE(p.estado,'') NOT IN ('descartado','no_interesado') ORDER BY COALESCE(s.priority_score,p.priority_score) DESC,COALESCE(s.fit_score,p.fit_score) DESC,p.id")?;
             let rows = statement
                 .query_map([profile.id()], crate::db::decode)?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -369,6 +382,37 @@ pub fn centroid(businesses: &[MapBusiness]) -> Option<(f64, f64)> {
     ))
 }
 /// The user's location, else the middle of the saved businesses, else Mexico City.
+/// The closest zoom that shows every business, centred on their bounding box.
+/// `width` and `height` are the map size in pixels; unmeasured (0) assumes a typical window.
+pub fn fit_view(businesses: &[MapBusiness], width: f64, height: f64) -> Viewport {
+    let (w, h) = if width > 0.0 && height > 0.0 {
+        (width, height)
+    } else {
+        (900.0, 560.0)
+    };
+    let Some(first) = businesses.first() else {
+        return Viewport::at(MEXICO_CITY.0, MEXICO_CITY.1, 11).sized(w, h);
+    };
+    let (mut lat_lo, mut lat_hi, mut lon_lo, mut lon_hi) =
+        (first.lat, first.lat, first.lon, first.lon);
+    for b in businesses {
+        lat_lo = lat_lo.min(b.lat);
+        lat_hi = lat_hi.max(b.lat);
+        lon_lo = lon_lo.min(b.lon);
+        lon_hi = lon_hi.max(b.lon);
+    }
+    let (lat, lon) = ((lat_lo + lat_hi) / 2.0, (lon_lo + lon_hi) / 2.0);
+    let zoom = (MIN_ZOOM..=15)
+        .rev()
+        .find(|z| {
+            let (x1, y1) = project(lat_hi, lon_lo, *z);
+            let (x2, y2) = project(lat_lo, lon_hi, *z);
+            (x2 - x1).abs() <= w * 0.85 && (y2 - y1).abs() <= h * 0.85
+        })
+        .unwrap_or(MIN_ZOOM);
+    Viewport::at(lat, lon, zoom).sized(w, h)
+}
+
 pub fn initial_view(user: Option<(f64, f64)>, businesses: &[MapBusiness]) -> Viewport {
     match user {
         Some((lat, lon)) => Viewport::at(lat, lon, 14),

@@ -389,9 +389,9 @@ pub struct Query {
 impl Query {
     pub fn validate(&self) -> Result<()> {
         if self.search.chars().count() > 300
-            || self.giro.chars().count() > 300
-            || self.entidad.chars().count() > 100
-            || self.municipio.chars().count() > 300
+            || self.giro.chars().count() > 1500
+            || self.entidad.chars().count() > 600
+            || self.municipio.chars().count() > 1500
             || !(0..=100).contains(&self.fit_min)
             || self.page > 100_000
             || self.size > 500

@@ -14,14 +14,17 @@ const ICON_CENTER: &str = r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3
 const ICON_FRAME: &str = r#"<svg viewBox="0 0 16 16"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg>"#;
 const ICON_CHART: &str =
     r#"<svg viewBox="0 0 16 16"><path d="M2.5 13.5v-6M8 13.5v-10M13.5 13.5v-7"/></svg>"#;
-const ICON_X: &str = r#"<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>"#;
+const ICON_PIN_OFF: &str = r#"<svg viewBox="0 0 16 16"><path d="M8 14.5s4.5-4.2 4.5-7.7a4.5 4.5 0 0 0-9 0c0 3.5 4.5 7.7 4.5 7.7ZM2 2l12 12"/></svg>"#;
 const MAX_MARKERS: usize = 300;
 const MAX_LISTED: usize = 100;
 
 /// The filters of the shared bar, applied to what the map can know about a business.
 fn passes(q: &Query, b: &MapBusiness) -> bool {
     let same = |wanted: &str, actual: &str| {
-        wanted.is_empty() || catalog::fold(wanted) == catalog::fold(actual)
+        wanted.is_empty()
+            || wanted
+                .split('|')
+                .any(|w| catalog::fold(w) == catalog::fold(actual))
     };
     let search = catalog::fold(q.search.trim());
     (search.is_empty()
@@ -31,7 +34,7 @@ fn passes(q: &Query, b: &MapBusiness) -> bool {
         && same(&q.giro, &b.giro)
         && same(&q.municipio, &b.municipio)
         && same(&q.entidad, &b.entidad)
-        && (q.state.is_empty() || q.state == b.estado)
+        && (q.state.is_empty() || q.state.split('|').any(|s| s == b.estado))
         && b.fit >= q.fit_min
         && (!q.contactable || b.reachable())
         && match q.web.as_str() {
@@ -88,7 +91,24 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
     let paths = consume_context::<Services>().db.paths;
     let mut ui = use_context::<UiState>();
     let user = ui.settings.read().user_location();
-    let mut view = use_signal(|| maps::initial_view(user, &businesses));
+    let mut view = use_signal(|| match user {
+        Some(_) => maps::initial_view(user, &businesses),
+        None => maps::fit_view(&businesses, 0.0, 0.0),
+    });
+    let all_for_fit = businesses.clone();
+    use_effect(move || {
+        let q = ui.query.read().clone();
+        if user.is_some() {
+            return;
+        }
+        let list: Vec<MapBusiness> = all_for_fit
+            .iter()
+            .filter(|b| passes(&q, b))
+            .cloned()
+            .collect();
+        let size = *view.peek();
+        view.set(maps::fit_view(&list, size.width, size.height));
+    });
     let mut filter = use_signal(|| NearbyFilter {
         radius_km: Some(5.0),
         ..Default::default()
@@ -176,7 +196,7 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                     }, span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_CENTER } "Centrar en mí" }
                     button { class:"chip", disabled:frame_list.is_empty(), onclick:move |_|{
                         let size = *view.peek();
-                        let next = maps::initial_view(None, &frame_list).sized(size.width, size.height);
+                        let next = maps::fit_view(&frame_list, size.width, size.height);
                         view.set(next);
                     }, span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_FRAME } "Encuadrar negocios" }
                     span { class:"bar-sep", aria_hidden:"true" }
@@ -188,7 +208,7 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                         span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_CHART }
                         if show_intel() { "Ocultar resumen" } else { "Resumen de zona" }
                     }
-                    if user.is_some() { button { class:"chip clear", title:"Quitar mi ubicación", aria_label:"Quitar mi ubicación", onclick:move |_|remove_location(None), span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_X } } }
+                    if user.is_some() { button { class:"chip clear", title:"Quitar mi ubicación", aria_label:"Quitar mi ubicación", onclick:move |_|remove_location(None), span { class:"fi", aria_hidden:"true", dangerous_inner_html:ICON_PIN_OFF } } }
                     span { class:"muted small", role:"status",
                         "Mostrando {number(layer.shown)} de {number(layer.in_view)} en vista"
                     }
@@ -263,10 +283,25 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                         "Haz clic en cualquier punto del mapa para fijar tu ubicación."
                     }
                 }
-                SlippyMap { home:paths.home.clone(), view, layer, selected:chosen, pin:user, radius_km:rules.radius_km, placing:placing(), on_click }
+                div { class:"map-canvas",
+                    SlippyMap { home:paths.home.clone(), view, layer, selected:chosen, pin:user, radius_km:rules.radius_km, placing:placing(), on_click }
+                    if let Some(b)=chosen.map(|i|visible[i].clone()) {
+                        {
+                            let (x,y)=current.to_screen(b.lat,b.lon);
+                            let right_side = x > current.width.max(900.0) - 360.0;
+                            let below = y < 260.0;
+                            let left = if right_side { (x - 338.0).max(8.0) } else { x + 16.0 };
+                            let top = if below { y + 14.0 } else { (y - 250.0).max(8.0) };
+                            rsx! {
+                                div { class:"map-popup", style:"left:{left}px;top:{top}px",
+                                    BusinessCard { key:"{b.id}", profile, km:user.map(|o|maps::haversine_km(o,(b.lat,b.lon))), business:b.clone(), on_close:move |_|selected.set(String::new()) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             aside { class:"panel map-side", aria_label:"Cerca de mí",
-                if let Some(b)=chosen.map(|i|visible[i].clone()) { BusinessCard { key:"{b.id}", profile, km:user.map(|o|maps::haversine_km(o,(b.lat,b.lon))), business:b, on_close:move |_|selected.set(String::new()) } }
                 div { class:"panel-heading", h2 { "Cerca de ti" } span { class:"badge", "{number(near.len())}" } }
                 div { class:"map-filters",
                     div { class:"map-radius-row",
@@ -302,10 +337,11 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
                     for (index,km) in near.iter().take(MAX_LISTED).copied() { {
                         let b=&visible[index];
                         let (id,lat,lon)=(b.id.clone(),b.lat,b.lon);
-                        rsx! { button { key:"{b.id}", class:if chosen==Some(index){"queue-item selected"}else{"queue-item"},
+                        rsx! { button { key:"{b.id}", class:if chosen==Some(index){"queue-item has-icon selected"}else{"queue-item has-icon"},
                             onclick:move |_|{selected.set(id.clone());let v=view.peek().centered(lat,lon);view.set(Viewport{zoom:v.zoom.max(16),..v});},
+                            super::giro_icon::GiroTile { clase_id:b.clase_id.clone(), giro:b.giro.clone() }
                             div { class:"queue-title", strong { "{b.name}" } span { class:"score-chip", "{b.fit}" } }
-                            p { i { class:"map-dot {FitLevel::of(b.fit).id()}" } if let Some(km)=km { "{distance(km)} · " } "{b.giro}" }
+                            p { if let Some(km)=km { span { class:"dist", "{distance(km)}" } } "{b.actividad_or_giro()}" }
                         } }
                     } }
                     if near.is_empty() { p { class:"empty", "Sin negocios con estos filtros." } }
@@ -316,6 +352,23 @@ fn MapWorkspace(profile: Profile, businesses: Arc<Vec<MapBusiness>>) -> Element 
     }
 }
 
+const ICON_CLOSE: &str = r#"<svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg>"#;
+const ICON_WA: &str = r#"<svg viewBox="0 0 16 16"><path d="M2.5 13.5 3.4 10A5.7 5.7 0 1 1 6 12.6Z"/><path d="M6 6.3c0 2 1.7 3.7 3.7 3.7l.8-1-1.4-.8-.6.5A2.7 2.7 0 0 1 6.9 7l.5-.6-.8-1.4Z"/></svg>"#;
+const ICON_COPY: &str = r#"<svg viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5h1.5"/></svg>"#;
+const ICON_CALL: &str = r#"<svg viewBox="0 0 16 16"><path d="M3 2.5h2.5l1 3-1.5 1a8 8 0 0 0 4 4l1-1.5 3 1V13a1.5 1.5 0 0 1-1.5 1.5A10.5 10.5 0 0 1 1.5 4 1.5 1.5 0 0 1 3 2.5Z"/></svg>"#;
+const ICON_MAPS: &str = r#"<svg viewBox="0 0 16 16"><path d="M6 3 2 4.5v9L6 12l4 1.5 4-1.5v-9L10 4.5ZM6 3v9M10 4.5v9"/></svg>"#;
+const ICON_ROUTE: &str =
+    r#"<svg viewBox="0 0 16 16"><path d="m2 7.5 12-5.5-5.5 12-1.5-5Z"/></svg>"#;
+const ICON_CARD: &str = r#"<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="6" cy="7.5" r="1.4"/><path d="M3.8 11c.4-1.2 1.2-1.7 2.2-1.7s1.8.5 2.2 1.7M9.5 6.5h3M9.5 9h2"/></svg>"#;
+const ICON_FUNNEL: &str =
+    r#"<svg viewBox="0 0 16 16"><path d="M2 3h12l-4.500 5.500V13l-3-1.500V8.500Z"/></svg>"#;
+const ICON_SMALL_PIN: &str = r#"<svg viewBox="0 0 16 16"><path d="M8 14.500s4.500-4.200 4.500-7.700a4.500 4.500 0 0 0-9 0c0 3.500 4.500 7.700 4.500 7.700Z"/><circle cx="8" cy="6.800" r="1.600"/></svg>"#;
+
+fn tool(svg: &'static str) -> Element {
+    rsx! { span { class:"fi", aria_hidden:"true", dangerous_inner_html:svg } }
+}
+
+/// Quick facts and actions for the business chosen on the map.
 #[component]
 fn BusinessCard(
     profile: Profile,
@@ -332,28 +385,35 @@ fn BusinessCard(
     let directions = directions_url(&b);
     let gmaps = google_maps_url(&b);
     let record = b.clone();
+    let giro_filter = b.giro.clone();
+    let level = FitLevel::of(b.fit);
     rsx! { div { class:"map-card",
-        h3 { "{b.name}" }
-        p { "{b.giro}" }
-        p { class:"muted", "{b.address}" }
-        p { class:"muted", "{b.municipio}, {b.entidad}" }
-        if !phone_display.is_empty() {
-            p { strong { "Tel: {phone_display}" } }
+        div { class:"mc-head",
+            super::giro_icon::GiroTile { clase_id:b.clase_id.clone(), giro:b.giro.clone() }
+            div { class:"mc-title",
+                h3 { "{b.name}" }
+                p { class:"mc-giro", "{b.actividad_or_giro()}" }
+            }
+            button { class:"icon-tool ghost", title:"Cerrar", aria_label:"Cerrar", onclick:move |_|on_close.call(()), {tool(ICON_CLOSE)} }
         }
-        p { i { class:"map-dot {FitLevel::of(b.fit).id()}" } "{FitLevel::of(b.fit).label()} · {b.fit}" if let Some(km)=km { " · a {distance(km)} en línea recta" } }
-        div { class:"action-row",
-            if !whatsapp.is_empty() { button { class:"button primary compact", onclick:move |_|open(&whatsapp,ui), "WhatsApp" } }
-            if !phone_copy.is_empty() { button { class:"button secondary compact", onclick:move |_|copied(&phone_copy,ui), "Copiar tel." } }
-            if let Some(link)=call { button { class:"button secondary compact", onclick:move |_|open(&link,ui), "Llamar" } }
-            button { class:"button secondary compact", onclick:move |_|open(&gmaps,ui), "Google Maps ↗" }
-            button { class:"button secondary compact", onclick:move |_|open(&directions,ui), "Cómo llegar" }
-            button { class:"button secondary compact", onclick:move |_|{
+        div { class:"mc-facts",
+            p { {tool(ICON_SMALL_PIN)} span { "{b.address}, {b.municipio}" } }
+            if !phone_display.is_empty() { p { {tool(ICON_CALL)} strong { "{phone_display}" } } }
+            p { i { class:"map-dot {level.id()}" } span { "{level.label()} {b.fit}" } if let Some(km)=km { span { class:"muted", "a {distance(km)}" } } }
+        }
+        div { class:"mc-actions",
+            if !whatsapp.is_empty() { button { class:"icon-tool primary", title:"Escribir por WhatsApp", aria_label:"Escribir por WhatsApp", onclick:move |_|open(&whatsapp,ui), {tool(ICON_WA)} } }
+            if !phone_copy.is_empty() { button { class:"icon-tool", title:"Copiar teléfono", aria_label:"Copiar teléfono", onclick:move |_|copied(&phone_copy,ui), {tool(ICON_COPY)} } }
+            if let Some(link)=call { button { class:"icon-tool", title:"Llamar", aria_label:"Llamar", onclick:move |_|open(&link,ui), {tool(ICON_CALL)} } }
+            button { class:"icon-tool", title:"Abrir en Google Maps", aria_label:"Abrir en Google Maps", onclick:move |_|open(&gmaps,ui), {tool(ICON_MAPS)} }
+            button { class:"icon-tool", title:"Cómo llegar", aria_label:"Cómo llegar", onclick:move |_|open(&directions,ui), {tool(ICON_ROUTE)} }
+            button { class:"icon-tool", title:"Filtrar solo este giro", aria_label:"Filtrar solo este giro", onclick:move |_|{let mut q=ui.query;let mut w=q.write();w.giro=giro_filter.clone();w.page=0;}, {tool(ICON_FUNNEL)} }
+            button { class:"icon-tool wide", title:"Abrir la ficha", aria_label:"Abrir la ficha", onclick:move |_|{
                 let mut ui=ui;
                 ui.query.set(Query{profile,view:View::All,search:record.name.clone(),municipio:record.municipio.clone(),entidad:record.entidad.clone(),size:60,..Default::default()});
                 ui.selected.set(record.id.clone());
                 ui.screen.set(Screen::Base);
-            }, "Ver ficha" }
-            button { class:"link-button small", onclick:move |_|on_close.call(()), "Cerrar" }
+            }, {tool(ICON_CARD)} span { "Ficha" } }
         }
     } }
 }
@@ -405,10 +465,10 @@ mod tests {
         .await
         .expect("map should list saved businesses");
         for shown in [
-            "Cerca de mí",
+            "Cerca de ti",
             "Marcar mi ubicación",
             "Centrar en mí",
-            " m · ",
+            "class=\"dist\"",
         ] {
             assert!(html.contains(shown), "{shown}");
         }
