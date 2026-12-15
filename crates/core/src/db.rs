@@ -355,7 +355,7 @@ impl Db {
             let ids={let mut st=tx.prepare("SELECT id FROM prospectos WHERE dominio=?")?;st.query_map([&domain],|r|r.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?};
             for id in &ids{tx.execute("DELETE FROM web_signals WHERE prospect_id=?",[id])?;for signal in &res.signals{tx.execute("INSERT INTO web_signals(prospect_id,signal_type,signal_text,signal_source_url) VALUES (?,?,?,?)",params![id,signal.signal_type,signal.signal_text,signal.signal_source_url])?;}tx.execute("UPDATE prospectos SET source_website=1,website_checked_at=?,enriquecido_en=?,correo_web=CASE WHEN ?<>'' THEN ? ELSE correo_web END,whatsapp=CASE WHEN ?<>'' THEN ? ELSE whatsapp END WHERE id=?",params![now,config::today().to_string(),res.email,res.email,res.whatsapp,res.whatsapp,id])?;}count=ids.len();
         }
-        tx.execute("INSERT INTO web_cache(domain,checked_at,status,pages_fetched,email,whatsapp) VALUES (?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET checked_at=excluded.checked_at,status=excluded.status,pages_fetched=excluded.pages_fetched,email=CASE WHEN excluded.status='ok' THEN excluded.email ELSE web_cache.email END,whatsapp=CASE WHEN excluded.status='ok' THEN excluded.whatsapp ELSE web_cache.whatsapp END",params![domain,now,res.status,res.pages as i64,res.email,res.whatsapp])?;tx.commit()?;Ok(count)
+        crate::webaudit::record(&tx,&domain,&res.status,&res.audit)?;tx.execute("INSERT INTO web_cache(domain,checked_at,status,pages_fetched,email,whatsapp) VALUES (?,?,?,?,?,?) ON CONFLICT(domain) DO UPDATE SET checked_at=excluded.checked_at,status=excluded.status,pages_fetched=excluded.pages_fetched,email=CASE WHEN excluded.status='ok' THEN excluded.email ELSE web_cache.email END,whatsapp=CASE WHEN excluded.status='ok' THEN excluded.whatsapp ELSE web_cache.whatsapp END",params![domain,now,res.status,res.pages as i64,res.email,res.whatsapp])?;tx.commit()?;Ok(count)
     }).await
     }
     pub async fn log_job(&self, state: crate::jobs::JobState) -> Result<()> {
@@ -484,6 +484,7 @@ pub fn initialize(c: &mut Connection, paths: &AppPaths) -> Result<()> {
     crate::updates::initialize(&tx)?;
     crate::workspace::initialize(&tx)?;
     crate::ai::initialize(&tx)?;
+    crate::webaudit::initialize(&tx)?;
     tx.execute(
         "UPDATE jobs SET status='interrupted' WHERE status='running'",
         [],

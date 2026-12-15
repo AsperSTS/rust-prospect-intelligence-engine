@@ -268,6 +268,11 @@ where
 {
     control.check()?;
     let all = scopes(settings, profile)?;
+    if all.is_empty() {
+        return Err(invalid(
+            "No hay giros ni tamaños elegidos para descargar. Revísalos en Ajustes.",
+        ));
+    }
     if mode == ImportMode::Recheck {
         db.prepare_recheck(settings.clone(), profile).await?;
     }
@@ -448,6 +453,26 @@ pub fn age_label(timestamp: &str, days: u32) -> String {
 mod tests {
     use super::*;
     use crate::{AppPaths, Prospect, Query};
+    #[tokio::test]
+    async fn an_empty_scope_is_an_error_not_a_silent_zero() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Db::open(AppPaths::at(temp.path()).unwrap()).unwrap();
+        let settings = Settings {
+            entities: vec!["21".into()],
+            estratos: vec!["3".into()],
+            ..Default::default()
+        };
+        let result = run_batch(
+            &db,
+            &settings,
+            Profile::MiOferta,
+            ImportMode::New,
+            &JobControl::new("test"),
+            |_, _| async { Ok(vec![]) },
+        )
+        .await;
+        assert!(result.unwrap_err().to_string().contains("giros"));
+    }
     #[tokio::test]
     async fn bounded_import_resumes_and_completed_scopes_are_not_repeated() {
         let temp = tempfile::tempdir().unwrap();

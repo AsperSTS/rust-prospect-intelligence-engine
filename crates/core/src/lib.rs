@@ -17,6 +17,7 @@ pub mod niche;
 pub mod rules;
 pub mod sources;
 pub mod updates;
+pub mod webaudit;
 pub mod workspace;
 pub use config::{AppPaths, Settings};
 pub use db::Db;

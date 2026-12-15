@@ -1384,7 +1384,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (estado.as_str(), notas.as_str(), interactions, version),
-            ("contactado", "nota previa", 1, 4)
+            ("contactado", "nota previa", 1, 5)
         );
         assert!(discovered(&db, "old".into()).await.unwrap().is_empty());
     }

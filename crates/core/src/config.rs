@@ -1,4 +1,6 @@
 use crate::{Result, invalid};
+
+mod vault;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -42,18 +44,28 @@ impl AppPaths {
         }
         Ok(paths)
     }
+    /// Keys live in the system vault for the installed app (macOS Keychain, Windows
+    /// Credential Manager). Isolated `PROSPECTOS_HOME` folders keep a private file.
     pub fn secrets(&self) -> Result<Secrets> {
-        // TODO: Migrar el almacenamiento local de credentials.env (0600) a Apple Keychain en macOS e iOS.
-        let path = self.home.join("credentials.env");
-        let contents = if path.exists() {
-            std::fs::read_to_string(path)?
-        } else {
-            String::new()
-        };
-        Ok(Secrets::parse(&contents))
+        let file = self.home.join("credentials.env");
+        match vault::system(&self.home) {
+            Some(store) => vault::load(store, &file),
+            None => Ok(Secrets::parse(&vault::read_file(&file)?)),
+        }
     }
 }
 impl Secrets {
+    /// `credentials.env` form, also used by the vault entry and backups.
+    pub fn to_env(&self) -> String {
+        let mut contents = format!(
+            "DENUE_TOKEN={}\nINEGI_TOKEN={}\nBANXICO_TOKEN={}\n",
+            self.denue, self.inegi, self.banxico
+        );
+        if !self.gemini.is_empty() {
+            contents.push_str(&format!("GEMINI_API_KEY={}\n", self.gemini));
+        }
+        contents
+    }
     /// Parse `credentials.env` text. Unknown keys are ignored.
     pub fn parse(contents: &str) -> Self {
         let mut values = BTreeMap::new();
@@ -106,7 +118,6 @@ pub fn token_shape_ok(token: &str) -> bool {
 }
 impl AppPaths {
     pub fn write_secrets(&self, values: &Secrets) -> Result<()> {
-        // TODO: Migrar escritura a Apple Keychain en macOS e iOS manteniendo respaldo para PROSPECTOS_HOME aislado.
         if [
             &values.denue,
             &values.inegi,
@@ -119,14 +130,11 @@ impl AppPaths {
         {
             return Err(invalid("Token inválido"));
         }
-        let mut contents = format!(
-            "DENUE_TOKEN={}\nINEGI_TOKEN={}\nBANXICO_TOKEN={}\n",
-            values.denue, values.inegi, values.banxico
-        );
-        if !values.gemini.is_empty() {
-            contents.push_str(&format!("GEMINI_API_KEY={}\n", values.gemini));
+        let file = self.home.join("credentials.env");
+        match vault::system(&self.home) {
+            Some(store) => vault::save(store, &file, &values.to_env()),
+            None => write_private(&file, values.to_env().as_bytes()),
         }
-        write_private(&self.home.join("credentials.env"), contents.as_bytes())
     }
 }
 #[cfg(feature = "embedded-tokens")]
@@ -266,7 +274,7 @@ pub struct Settings {
     /// Allow sending CRM notes and replies written by people to Gemini.
     pub ai_share_private: bool,
 }
-pub const DEFAULT_AI_MODEL: &str = "gemini-3.8-flash";
+pub const DEFAULT_AI_MODEL: &str = "gemini-3.5-flash-lite";
 /// Suggested veto list for YS Studio's own outreach; loaded only on request.
 pub const YS_STUDIO_VETOED: &[&str] = &[
     "Y&S",

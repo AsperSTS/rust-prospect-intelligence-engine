@@ -14,6 +14,8 @@ pub struct Enrichment {
     pub email: String,
     pub whatsapp: String,
     pub signals: Vec<Signal>,
+    #[serde(default)]
+    pub audit: Vec<crate::webaudit::Issue>,
 }
 pub fn public_ip(ip: IpAddr) -> bool {
     match ip {
@@ -282,6 +284,7 @@ pub async fn domain(domain: &str, control: &JobControl) -> Result<Enrichment> {
     let mut res = Enrichment {
         status: "ok".into(),
         pages: pages.len(),
+        audit: crate::webaudit::inspect(&base, &html, crate::webaudit::this_year()),
         ..Default::default()
     };
     let mut seen = HashSet::new();

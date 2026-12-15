@@ -247,6 +247,9 @@ pub fn name(code: &str) -> String {
     {
         return format!("{} (todo el sector)", s.name);
     }
+    if let Some(s) = sector_of(code) {
+        return s.name.to_owned();
+    }
     format!("Giro {code}")
 }
 

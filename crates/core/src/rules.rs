@@ -923,8 +923,15 @@ pub fn offer_fit(
                 )
             }
             _ => {
+                let verdict = crate::webaudit::assess(&site, None).verdict;
                 if site.is_empty() {
                     (16, "sin sitio web declarado".to_owned())
+                } else if matches!(
+                    verdict,
+                    crate::webaudit::Verdict::SoloRedes
+                        | crate::webaudit::Verdict::ConstructorGratis
+                ) {
+                    (16, verdict.label().to_lowercase())
                 } else {
                     let mut pts = 0;
                     let mut notes = Vec::new();

@@ -56,7 +56,7 @@ fn write_archive(
     destination: &Path,
     snapshot: &Path,
     settings: &Settings,
-    home: &Path,
+    paths: &AppPaths,
 ) -> Result<()> {
     let name = destination
         .file_name()
@@ -77,11 +77,14 @@ fn write_archive(
         let mut text = vec![
             (MANIFEST, serde_json::to_vec_pretty(&manifest)?),
             (SETTINGS, serde_json::to_vec_pretty(settings)?),
-            (TEMPLATES, Templates::source(home)?.into_bytes()),
+            (TEMPLATES, Templates::source(&paths.home)?.into_bytes()),
         ];
-        let credentials = home.join(CREDENTIALS);
-        if credentials.exists() {
-            text.push((CREDENTIALS, std::fs::read(credentials)?));
+        let secrets = paths.secrets()?;
+        if [&secrets.denue, &secrets.banxico, &secrets.gemini]
+            .iter()
+            .any(|s| !s.is_empty())
+        {
+            text.push((CREDENTIALS, secrets.to_env().into_bytes()));
         }
         for (entry, bytes) in text {
             zip.start_file(entry, options).map_err(zip_error)?;
@@ -199,10 +202,10 @@ impl Db {
             .backups
             .join(format!(".snapshot-{}.db", crate::operation_id()));
         let snapshot = self.restore_to(snapshot).await?;
-        let home = self.paths.home.clone();
+        let paths = self.paths.clone();
         let (target, source) = (destination.clone(), snapshot.clone());
         let result =
-            tokio::task::spawn_blocking(move || write_archive(&target, &source, &settings, &home))
+            tokio::task::spawn_blocking(move || write_archive(&target, &source, &settings, &paths))
                 .await
                 .map_err(|_| invalid("No se pudo completar el respaldo"));
         let _ = std::fs::remove_file(&snapshot);
@@ -268,7 +271,11 @@ impl Db {
             Templates::save(&paths.home, source)?;
         }
         let tokens = match &unpacked.credentials {
-            Some(secrets) if !secrets.denue.is_empty() || !secrets.banxico.is_empty() => {
+            Some(secrets)
+                if [&secrets.denue, &secrets.banxico, &secrets.gemini]
+                    .iter()
+                    .any(|s| !s.is_empty()) =>
+            {
                 paths.write_secrets(secrets)?;
                 true
             }

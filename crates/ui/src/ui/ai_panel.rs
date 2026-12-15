@@ -10,7 +10,7 @@ fn gemini(db: &Db) -> std::result::Result<Option<GeminiClient>, String> {
 const NO_KEY: &str = "Agrega tu clave de Gemini en Ajustes → Tokens para usar la IA.";
 
 /// Network work runs on the runtime, never on the interface thread.
-async fn off_ui<T: Send + 'static>(
+pub(super) async fn off_ui<T: Send + 'static>(
     work: impl std::future::Future<Output = std::result::Result<T, String>> + Send + 'static,
 ) -> std::result::Result<T, String> {
     tokio::spawn(work)
@@ -111,7 +111,7 @@ pub(super) fn AiContext(id: String) -> Element {
     let review_db = consume_context::<Services>().db;
     rsx! {
         div { class: "hypothesis ai-brief",
-            p { class: "eyebrow", "ANTES DE ESCRIBIR · IA" }
+            h3 { class: "section-title", "Resumen con IA" }
             if let Some(b) = d.brief.clone() {
                 p { strong { "Qué hacen: " } "{b.que_hacen}" }
                 p { strong { "Dolor probable: " } "{b.dolor_probable}" }
@@ -129,9 +129,8 @@ pub(super) fn AiContext(id: String) -> Element {
                         }
                     }
                 }
-                p { class: "muted small", "Base: {b.base} · Confianza: {b.confianza.id()} · Sugerencia, no dato verificado." }
-            } else {
-                p { class: "muted small", "Resume qué hace el negocio, su dolor probable y dos preguntas para abrir." }
+                p { class: "muted small", "Sugerencia de la IA con confianza {b.confianza.id()}. Verifícala antes de usarla." }
+                p { class: "muted small", "Basada en: {b.base}" }
             }
             button {
                 class: "button secondary compact",
@@ -141,10 +140,7 @@ pub(super) fn AiContext(id: String) -> Element {
             }
         }
         div { class: "ai-contacts",
-            h3 { class: "section-title", "Contactos encontrados" }
-            if d.contacts.is_empty() {
-                p { class: "muted small", "Busca su Facebook, ficha de Maps, WhatsApp o sitio. Todo entra «sin verificar» y con su fuente." }
-            }
+            h3 { class: "section-title", "Contactos" }
             for c in d.contacts.iter().cloned() {
                 {
                     let source = c.source_url.clone();
@@ -158,8 +154,8 @@ pub(super) fn AiContext(id: String) -> Element {
                             p { "{c.value}" }
                             span { class: "muted small",
                                 if confirmed { "Confirmado" } else { "Sin verificar" }
-                                " · confianza {c.confidence}"
-                                if !c.cited { " · la búsqueda no citó esta fuente" }
+                                ", confianza {c.confidence}."
+                                if !c.cited { " La búsqueda no citó esta fuente." }
                             }
                             div { class: "action-row",
                                 button {
@@ -211,7 +207,7 @@ pub(super) fn AiContext(id: String) -> Element {
                 class: "button secondary compact",
                 disabled: busy || !d.has_key,
                 onclick: move |_| run("contacto"),
-                if *working.read() == Some("contacto") { "Buscando…" } else { "Buscar contacto con IA" }
+                if *working.read() == Some("contacto") { "Buscando…" } else { "Buscar contactos con IA" }
             }
             if !d.has_key { p { class: "muted small", "{NO_KEY}" } }
             if !status.read().is_empty() { p { class: "small", role: "status", "{status}" } }
