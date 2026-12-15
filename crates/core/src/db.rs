@@ -483,6 +483,7 @@ pub fn initialize(c: &mut Connection, paths: &AppPaths) -> Result<()> {
     }
     crate::updates::initialize(&tx)?;
     crate::workspace::initialize(&tx)?;
+    crate::ai::initialize(&tx)?;
     tx.execute(
         "UPDATE jobs SET status='interrupted' WHERE status='running'",
         [],

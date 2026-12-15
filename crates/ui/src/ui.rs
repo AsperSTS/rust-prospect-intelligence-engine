@@ -1,3 +1,4 @@
+mod ai_panel;
 mod mapview;
 mod mobile;
 mod settings;
@@ -1207,6 +1208,7 @@ pub fn App() -> Element {
                 JobLoadingOverlay{state:state.clone(),running}
                 match current {
                     Screen::Today|Screen::Followups|Screen::Conversations|Screen::Base=>rsx!{
+                        if current==Screen::Today{ai_panel::TodayAi{profile}}
                         div{class:"daily-strip",if advanced{DailyGoal{label:"Revisados",done:totals.researched_today,goal:settings.daily_research}}DailyGoal{label:"Contactos de hoy",done:totals.contacted_today,goal:settings.daily_contacts}if advanced{DailyGoal{label:"Seguimientos",done:totals.followed_today,goal:settings.daily_followups}button{class:"link-button",disabled:*ui.busy.read(),onclick:move |_|{let s=consume_context::<Services>();mutation(Command::Publication{},String::new(),None,profile,ui,s.db);},"Registrar publicación · {totals.publications_today}"}}}
                         if !advanced && matches!(current,Screen::Followups|Screen::Conversations){div{class:"segmented",role:"tablist",aria_label:"Tipo de seguimiento",for (target,label,count) in [(Screen::Followups,"Pendientes",totals.due),(Screen::Conversations,"Respondieron",totals.conversations)]{button{class:if current==target{"segment active"}else{"segment"},role:"tab",aria_selected:current==target,onclick:move |_|{screen.set(target);query.write().view=target.view();query.write().page=0;selected.set(String::new());},"{label} · {number(count)}"}}}}
                         div{class:"toolbar",SearchBox{query}
@@ -1481,6 +1483,8 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
     let mut subject = use_signal(String::new);
     let mut notes = use_signal(String::new);
     let mut signature = use_signal(String::new);
+    let mut replaced = use_signal(|| None::<String>);
+    let draft_epoch = use_signal(|| 0u32);
     let context_pane = use_signal(|| 0usize);
     let mut action_pane = use_signal(|| 0usize);
     let mut response = use_signal(|| "interesado".to_owned());
@@ -1556,6 +1560,7 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
             if *signature.peek() != key {
                 body.set(d.message.cuerpo.clone());
                 subject.set(d.message.asunto.clone());
+                replaced.set(None);
                 notes.set(d.prospect.notas.clone());
                 state.set(d.prospect.estado.clone());
                 action_pane.set(usize::from(
@@ -1634,6 +1639,7 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
                 if mobile_layout { mobile::PageMenu {pages:vec![Destination::Evidence,Destination::History]} }
                 if p.possible_chain!=0{div{class:"notice",strong{"Posible grupo · revisar"}p{"{p.group_reason}"}span{class:"small","{p.possible_chain_count} establecimientos asociados por reglas; no acredita empresa única."}}}
                 div{class:"hypothesis",p{class:"eyebrow","HIPÓTESIS PARA CONVERSAR"}p{"{p.hypothesis_text}"}p{class:"muted small","{p.hypothesis_basis} · Confianza de la regla: {p.hypothesis_confidence}"}}
+                ai_panel::AiContext{key:"ai:{p.id}",id:p.id.clone()}
                 }div{hidden:if mobile_layout {page!=Destination::Evidence}else{*context_pane.read()!=1},h3{class:"section-title","Dirección DENUE"}p{class:"small","{p.direccion} · {p.municipio}, {p.entidad}"}details{summary{"Por qué tiene este Fit"}for item in breakdown{div{class:"breakdown",span{"{item.etiqueta}"}strong{"{item.pts}"}p{class:"muted small","{item.nota}"}}}}
                 details{summary{"Cómo se calcula la prioridad"}for item in priority_breakdown{div{class:"breakdown",span{"{item.etiqueta}"}strong{"{item.pts}"}p{class:"muted small","{item.nota}"}}}}
                 h3{class:"section-title","Evidencia pública"}if data.signals.is_empty(){p{class:"muted small","Sin señales web verificadas. Puedes revisar su sitio o enriquecer desde Base."}}for signal in data.signals{{let link=signal.signal_source_url.clone();rsx!{div{class:"evidence",strong{"{prospect_core::rules::signal_label(&signal.signal_type)}"}p{"{signal.signal_text}"}button{class:"link-button small",onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},"Ver fuente ↗"}}}}}
@@ -1642,7 +1648,8 @@ fn ProspectDetail(id: String, profile: Profile) -> Element {
             section{class:"panel actions",hidden:mobile_layout && !action_page,aria_label:"Acciones comerciales",div{class:"panel-heading",h2{"Siguiente acción"}}if !mobile_layout {PanelTabs{labels:vec!["Mensaje","Avance","Notas"],active:action_pane,name:"Acción comercial"}}div{class:"action-body",div{class:"message-pane",hidden:if mobile_layout {page!=Destination::Message}else{*action_pane.read()!=0},if p.estado=="contactado"{div{class:"notice",strong{if due{"Seguimiento pendiente"}else{"En secuencia"}}p{"Próximo: {p.proximo_seguimiento}"}}}else if ["respondio","respuesta_positiva","reunion","propuesta"].contains(&p.estado.as_str()){div{class:"notice",strong{"Conversación abierta"}p{"Continúa a partir de su respuesta; registra el siguiente avance."}}}
                 if allow_template { div{class:"message-meta",label{"Canal" select{value:"{channel}",onchange:move|e|channel.set(e.value()),option{value:"email","Correo"}option{value:"telefono","Llamada"}option{value:"whatsapp","WhatsApp"}}}
                 if actual_channel=="email"{label{"Asunto" TextEntry{key:"subject:{signature}",initial:data.message.asunto.clone(),oninput:move|e:FormEvent|subject.set(e.value())}}}
-                }label{"Borrador editable" TextEntry{key:"body:{signature}",multiline:true,class:"message-editor",rows:9,initial:data.message.cuerpo.clone(),oninput:move|e:FormEvent|body.set(e.value())}}
+                }label{"Borrador editable" TextEntry{key:"body:{signature}:{draft_epoch}",multiline:true,class:"message-editor",rows:9,initial:replaced.read().clone().unwrap_or_else(||data.message.cuerpo.clone()),oninput:move|e:FormEvent|body.set(e.value())}}
+                if allow_template {ai_panel::DraftTools{prospect:p.clone(),channel:if p.estado=="contactado"{"seguimiento".to_owned()}else if actual_channel=="email"{"email".to_owned()}else{"whatsapp".to_owned()},body,subject,replaced,epoch:draft_epoch}}
                 for problem in &problems{p{class:if problem.starts_with("Aviso:"){"muted small"}else{"error small"},"{problem}"}}
                 div{class:"action-row",button{class:"button secondary",onclick:move |_|copied(&body.read(),ui),"Copiar mensaje"}if actual_channel=="email"&&!email_link.is_empty(){{let link=email_link.clone();rsx!{button{class:"button secondary",disabled:!valid,onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},if mobile_layout{"Preparar correo"}else{"Abrir correo ↗"}}}}}if actual_channel=="whatsapp"&&!wa_link.is_empty(){{let link=wa_link.clone();rsx!{button{class:"button secondary",disabled:!valid,onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},"Abrir WhatsApp ↗"}}}}if actual_channel=="telefono"&&!phone_link.is_empty(){{let link=phone_link.clone();rsx!{button{class:"button secondary",onclick:move |_|{let mut u=ui;if let Err(e)=open_link(&link){u.toast.set(e);}},"Abrir llamada ↗"}}}}}
                 p{class:"muted small",if mobile_layout&&actual_channel=="email"{"Revisa y envía en tu app de correo; después registra el contacto aquí."}else{"Revisa y envía tú. Abrir o copiar no registra el envío."}}

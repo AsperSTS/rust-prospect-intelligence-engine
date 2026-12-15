@@ -107,6 +107,7 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
                         value: form.denue,
                         error: form.denue_error,
                     }
+                    GeminiKeyRow { configured: !configured.gemini.is_empty() }
                     if advanced {
                     TokenRow {
                         id: "token-inegi",
@@ -215,6 +216,98 @@ pub(super) fn TokensTab(mut pane: Signal<usize>) -> Element {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Optional Google AI Studio key. Checked with a free metadata request before saving.
+#[component]
+fn GeminiKeyRow(configured: bool) -> Element {
+    let service = consume_context::<Services>();
+    let mut ui = use_context::<UiState>();
+    let value = use_signal(String::new);
+    let mut error = use_signal(String::new);
+    let mut checking = use_signal(|| false);
+    let paths = service.db.paths.clone();
+    let remove_paths = paths.clone();
+    rsx! {
+        div { class: "st-token",
+            div { class: "st-token-head",
+                label { r#for: "token-gemini", "Gemini (Google AI Studio)" }
+                span { class: "muted small", "Opcional" }
+                if configured {
+                    span { class: "st-status ok", {svg_check()} "Ok" }
+                } else {
+                    span { class: "st-status", "Sin configurar" }
+                }
+            }
+            p { class: "muted small",
+                "Busca contactos, resume negocios y mejora borradores. Tú revisas y envías todo. Sin clave, la app funciona igual."
+            }
+            TokenInput {
+                id: "token-gemini".to_owned(),
+                value,
+                error,
+                required: false,
+                placeholder: if configured { "Pega otra clave sólo si quieres reemplazarla" } else { "Pega aquí tu clave de Gemini" },
+            }
+            div { class: "st-actions",
+                button {
+                    class: "link-button small",
+                    r#type: "button",
+                    onclick: move |_| {
+                        if let Err(e) = open_link("https://aistudio.google.com/apikey") {
+                            ui.toast.set(e);
+                        }
+                    },
+                    "Crear clave en Google AI Studio ↗"
+                }
+                if configured {
+                    button {
+                        class: "link-button small",
+                        r#type: "button",
+                        onclick: move |_| {
+                            match prospect_core::ai::save_key(&remove_paths, "") {
+                                Ok(()) => { ui.revision += 1; ui.toast.set("Clave de Gemini eliminada.".into()); }
+                                Err(e) => error.set(e.to_string()),
+                            }
+                        },
+                        "Quitar clave"
+                    }
+                }
+                button {
+                    class: "button secondary compact",
+                    r#type: "button",
+                    disabled: *checking.read() || value.read().trim().is_empty(),
+                    onclick: move |_| {
+                        let key = value.read().trim().to_owned();
+                        let model = ui.settings.read().ai_model.clone();
+                        let paths = paths.clone();
+                        let mut value = value;
+                        checking.set(true);
+                        error.set(String::new());
+                        spawn(async move {
+                            let check_key = key.clone();
+                            let checked = tokio::spawn(async move {
+                                let client = prospect_core::ai::GeminiClient::new(check_key).map_err(|e| e.to_string())?;
+                                client.check(&model).await.map_err(|e| e.to_string())
+                            })
+                            .await
+                            .unwrap_or_else(|_| Err("La verificación se interrumpió".into()));
+                            checking.set(false);
+                            match checked.and_then(|()| prospect_core::ai::save_key(&paths, &key).map_err(|e| e.to_string())) {
+                                Ok(()) => {
+                                    value.set(String::new());
+                                    ui.revision += 1;
+                                    ui.toast.set("Clave de Gemini verificada y guardada.".into());
+                                }
+                                Err(e) => error.set(e),
+                            }
+                        });
+                    },
+                    if *checking.read() { "Verificando…" } else { "Verificar y guardar" }
                 }
             }
         }

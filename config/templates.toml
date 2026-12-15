@@ -424,6 +424,52 @@ d14_08 = "Hola. Cierro el seguimiento para no insistir. Si después surge una ne
 d14_09 = "Buen día. Hasta aquí dejo el tema. Mi contacto queda disponible si más adelante quieren revisar {cosa} o alguna automatización puntual."
 d14_10 = "Hola. Cierro por ahora. Si en otro momento quieren revisar una parte específica de {cosa}, con gusto puedo ayudarles. Saludos, {owner_corto}."
 
+# Guiones por nicho para «Mi oferta». Se usan sólo si el nicho tiene un precio
+# "desde" en Ajustes → Mi oferta. Estructura: dolor concreto, qué le armas, ejemplo,
+# desde $X y UNA pregunta. WhatsApp ≤ 65 palabras; seguimientos ≤ 80.
+[guiones.construccion]
+dolor = "saber cuánto lleva gastado cada obra sin esperar al cierre"
+solucion = "un tablero con el gasto de cada obra"
+ejemplo = "ves material, mano de obra y avance de cada obra en una sola pantalla"
+pregunta = "¿Hoy cómo saben cuánto lleva gastado cada obra?"
+wa = "Hola, buen día. Soy {owner_corto}. Trabajo con constructoras como {nombre}: les armo {solucion}, desde {desde}. Por ejemplo, {ejemplo}. {pregunta}"
+fu_d3 = "Hola de nuevo, soy {owner_corto}. Te dejo la idea más concreta: {ejemplo}. Se arma con las notas o el Excel que ya usan. Si te sirve, te lo enseño en una videollamada corta."
+fu_d7 = "Buen día. Si el gasto por obra no es prioridad ahora, no hay problema. Si lo lleva otra persona en {nombre}, con que me digas con quién lo platico me ayudas."
+
+[guiones.transporte]
+dolor = "saber cuánto deja cada viaje después de diésel, casetas y mantenimiento"
+solucion = "una hoja que te dice cuánto deja cada ruta"
+ejemplo = "capturas el viaje y ves diésel, casetas y ganancia por unidad"
+pregunta = "¿Hoy cómo calculan lo que les deja cada viaje?"
+wa = "Hola, buen día. Soy {owner_corto}. Trabajo con transportistas como {nombre}: les hago {solucion}, desde {desde}. Por ejemplo, {ejemplo}. {pregunta}"
+fu_d3 = "Hola de nuevo, soy {owner_corto}. Para aterrizar la idea: {ejemplo}. También sirve para ver qué unidad necesita mantenimiento. Si te sirve, te mando un ejemplo por aquí."
+fu_d7 = "Buen día. Si el costo por viaje no es prioridad ahora, no hay problema. Si lo ve otra persona en {nombre}, con que me digas con quién lo platico me ayudas."
+
+[guiones.distribuidoras]
+dolor = "armar cotizaciones rápido y saber qué clientes tienen pagos pendientes"
+solucion = "una herramienta sencilla para cotizaciones, inventario y cobranza"
+ejemplo = "generas la cotización en un minuto y ves quién tiene pagos pendientes"
+pregunta = "¿Hoy cómo arman sus cotizaciones?"
+wa = "Hola, buen día. Soy {owner_corto}. Trabajo con distribuidoras como {nombre}: les armo {solucion}, desde {desde}. Por ejemplo, {ejemplo}. {pregunta}"
+fu_d3 = "Hola de nuevo, soy {owner_corto}. Te dejo un ejemplo concreto: {ejemplo}, con los precios y existencias que ya manejan. Si te sirve, te lo enseño en una videollamada corta."
+fu_d7 = "Buen día. Si cotizaciones y cobranza no son prioridad ahora, no hay problema. Si lo ve otra persona en {nombre}, con que me digas con quién lo platico me ayudas."
+
+[guiones.contadores]
+dolor = "clientes que piden reportes o tableros que el despacho no cubre"
+solucion = "tableros y automatizaciones para pymes"
+ejemplo = "un cliente tuyo que quiere ver ventas y gastos del mes sin esperar al cierre"
+pregunta = "¿Les interesaría platicarlo en una llamada corta?"
+wa = "Hola, buen día. Soy {owner_corto}. Armo {solucion}, desde {desde}. Busco despachos como {nombre} para recomendarnos cuando un cliente lo necesite, por ejemplo {ejemplo}. {pregunta}"
+fu_d3 = "Hola de nuevo, soy {owner_corto}. La idea es sencilla: cuando un cliente del despacho pida reportes o tableros, yo los armo y ustedes siguen con la contabilidad. Si te sirve, te mando un ejemplo."
+fu_d7 = "Buen día. Si ahora no es momento, no hay problema. Dejo mi contacto por si algún cliente de {nombre} lo necesita más adelante."
+
+[guiones.generico]
+dolor = ""
+solucion = ""
+ejemplo = ""
+pregunta = "¿Con quién podría platicar una propuesta breve?"
+wa = "Hola, buen día. Soy {owner_corto}. Me dedico a {oferta}, desde {desde}. Estuve viendo negocios de {giro_corto} y me encontré con {nombre}. {pregunta}"
+
 # Texto por giro. Las preguntas no presuponen que la empresa trabaja mal.
 [giros."Autopartes"]
 cosa = "reportes de producción y calidad"

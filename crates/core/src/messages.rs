@@ -19,6 +19,10 @@ pub struct Templates {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mi_oferta: BTreeMap<String, String>,
     pub giros: BTreeMap<String, BTreeMap<String, String>>,
+    /// Per-niche sales scripts (`dolor`, `solucion`, `ejemplo`, `pregunta`, `wa`, `fu_d3`, `fu_d7`).
+    /// Used by «Mi oferta» only for niches that have a "desde $X" price in settings.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub guiones: BTreeMap<String, BTreeMap<String, String>>,
     /// Reusable user data: visible label → value. Templates reference it as `{data_key(label)}`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datos: BTreeMap<String, String>,
@@ -423,6 +427,58 @@ fn mi_oferta_map(t: &Templates) -> BTreeMap<String, String> {
     map
 }
 
+/// Script for a niche: the user's keys win over the bundled ones; empty when none exists.
+pub fn script_for(t: &Templates, niche: &str) -> BTreeMap<String, String> {
+    static BUNDLED: LazyLock<BTreeMap<String, BTreeMap<String, String>>> = LazyLock::new(|| {
+        Templates::parse_toml(BUNDLED_TEMPLATES)
+            .map(|t| t.guiones)
+            .unwrap_or_default()
+    });
+    let mut map = BUNDLED.get(niche).cloned().unwrap_or_default();
+    if let Some(own) = t.guiones.get(niche) {
+        map.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    map
+}
+
+/// The niche script applies when the user priced that niche in «Mi oferta».
+fn active_script(
+    p: &Prospect,
+    settings: &Settings,
+    t: &Templates,
+) -> Option<(&'static str, BTreeMap<String, String>, String)> {
+    let niche = crate::niche::of(p);
+    let price = settings.offer_prices.get(niche)?.trim().to_owned();
+    if price.is_empty() {
+        return None;
+    }
+    let script = script_for(t, niche);
+    script.contains_key("wa").then_some((niche, script, price))
+}
+
+fn script_values(
+    p: &Prospect,
+    settings: &Settings,
+    templates: &Templates,
+    script: &BTreeMap<String, String>,
+    price: &str,
+) -> BTreeMap<String, String> {
+    let mut values = mi_oferta_values(p, settings, templates);
+    for key in ["dolor", "solucion", "ejemplo", "pregunta"] {
+        values.insert(key.into(), script.get(key).cloned().unwrap_or_default());
+    }
+    values.insert("desde".into(), price.into());
+    values
+}
+
+/// Appends the prospect's tracking link, if configured and not already present.
+pub fn with_ref_link(text: &str, settings: &Settings, p: &Prospect) -> String {
+    match crate::niche::ref_link(settings, p) {
+        Some(link) if !text.contains(&link) => format!("{}\n{link}", text.trim_end()),
+        _ => text.to_owned(),
+    }
+}
+
 /// WhatsApp styles offered during setup: (key, rendered example for a sample business).
 pub fn offer_message_previews(settings: &Settings, home: &Path) -> Result<Vec<(String, String)>> {
     let templates = Templates::load(home).or_else(|_| Templates::parse_toml(BUNDLED_TEMPLATES))?;
@@ -530,6 +586,18 @@ fn first_mi_oferta(
 ) -> Message {
     let map = mi_oferta_map(templates);
     let values = mi_oferta_values(p, settings, templates);
+    if channel == "whatsapp"
+        && let Some((niche, script, price)) = active_script(p, settings, templates)
+    {
+        let values = script_values(p, settings, templates, &script, &price);
+        return Message {
+            canal: channel.into(),
+            variante: format!("OF-WA-{}", niche.to_uppercase()),
+            cuerpo: render_mi_oferta(&script["wa"], &values),
+            asunto: String::new(),
+            problemas: vec![],
+        };
+    }
     if channel == "whatsapp" {
         let keys = map.keys().filter(|k| k.starts_with("wa_")).cloned();
         let key = choose_key(keys.collect(), &p.id, "whatsapp").unwrap_or_else(|| "wa_A".into());
@@ -688,7 +756,20 @@ pub fn followup(
         _ => "d14",
     };
     let values = vars(p, settings, templates, "");
-    let (text, key) = if profile == Profile::MiOferta {
+    let scripted = (profile == Profile::MiOferta)
+        .then(|| active_script(p, settings, templates))
+        .flatten()
+        .and_then(|(niche, script, price)| {
+            let tpl = script.get(&format!("fu_{base}"))?;
+            let values = script_values(p, settings, templates, &script, &price);
+            Some((
+                render_mi_oferta(tpl, &values),
+                format!("{}-{base}", niche.to_uppercase()),
+            ))
+        });
+    let (text, key) = if let Some(found) = scripted {
+        found
+    } else if profile == Profile::MiOferta {
         let text = mi_oferta_map(templates)
             .get(&format!("fu_{base}"))
             .map(|tpl| render_mi_oferta(tpl, &mi_oferta_values(p, settings, templates)))
@@ -720,6 +801,24 @@ pub fn followup(
         cuerpo: text,
         asunto: String::new(),
     }
+}
+
+/// Any link other than the user's own tracking link counts as a foreign link.
+fn has_foreign_link(text: &str, settings: &Settings) -> bool {
+    let allowed = crate::niche::ref_host(settings);
+    text.split_whitespace().any(|word| {
+        let w = word.to_lowercase();
+        if !(w.contains("http") || w.contains("www.")) {
+            return false;
+        }
+        let candidate = w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != ':');
+        let parsed = url::Url::parse(candidate)
+            .or_else(|_| url::Url::parse(&format!("https://{candidate}")))
+            .ok();
+        let host = parsed.and_then(|u| u.host_str().map(str::to_owned));
+        let own = w.starts_with("https://") && host.is_some() && host == allowed;
+        !own
+    })
 }
 
 pub fn validate(
@@ -776,6 +875,13 @@ pub fn validate(
             errors.push(format!("Frase prohibida: «{phrase}»"));
         }
     }
+    for word in crate::niche::vetoed_hits(text, &settings.offer_vetoed)
+        .into_iter()
+        .chain(crate::niche::vetoed_hits(subject, &settings.offer_vetoed))
+        .collect::<BTreeSet<_>>()
+    {
+        errors.push(format!("Palabra vetada en Mi oferta: «{word}»"));
+    }
     if CLAIMS.iter().any(|rule| rule.is_match(&lower)) {
         errors.push("Afirmación no sustentada sobre la empresa".into());
     }
@@ -783,14 +889,20 @@ pub fn validate(
         errors.push("Cita el sitio web sin evidencia registrada".into());
     }
     if channel == "whatsapp" {
-        let questions = text.matches('?').count();
+        let questions = text
+            .split_whitespace()
+            .filter(|w| !w.to_lowercase().contains("http"))
+            .map(|w| w.matches('?').count())
+            .sum::<usize>();
         if questions != 1 {
             errors.push(format!(
                 "Debe tener exactamente 1 pregunta (tiene {questions})"
             ));
         }
-        if lower.contains("http") || lower.contains("www.") {
-            errors.push("No incluyas enlaces en el primer mensaje".into());
+        if has_foreign_link(text, settings) {
+            errors.push(
+                "No incluyas enlaces en el primer mensaje (salvo tu enlace con código)".into(),
+            );
         }
     }
     if channel == "email" {
@@ -817,6 +929,90 @@ pub fn validate(
 #[cfg(test)]
 mod editor_tests {
     use super::*;
+
+    #[test]
+    fn niche_scripts_need_a_price_respect_limits_and_the_ys_veto_list() {
+        let templates = Templates::parse_toml(Templates::bundled_source()).unwrap();
+        let vetoed: Vec<String> = crate::config::YS_STUDIO_VETOED
+            .iter()
+            .map(|w| (*w).to_owned())
+            .collect();
+        let mut settings = Settings {
+            owner_name: "Ana Pérez".into(),
+            offer_text: "tableros y automatizaciones para pymes".into(),
+            offer_vetoed: vetoed,
+            offer_ref_url: "https://www.ystudiomx.com/sectores/{nicho}/?ref={ref}".into(),
+            ..Settings::default()
+        };
+        let cases = [
+            ("236110", "construccion"),
+            ("484121", "transporte"),
+            ("431110", "distribuidoras"),
+            ("541211", "contadores"),
+            ("621211", "generico"),
+        ];
+        for (clase, niche) in cases {
+            let p = Prospect {
+                id: format!("id-{niche}"),
+                nombre: "NEGOCIO DEMO SA DE CV".into(),
+                clase_id: clase.into(),
+                giro_display: "su giro".into(),
+                ..Prospect::default()
+            };
+            let plain = first(
+                &p,
+                "whatsapp",
+                &[],
+                &settings,
+                &templates,
+                Profile::MiOferta,
+            )
+            .unwrap();
+            assert!(
+                !plain.variante.contains(&niche.to_uppercase()),
+                "sin precio no se usa el guion"
+            );
+            settings.offer_prices.insert(niche.into(), "$799".into());
+            let m = first(
+                &p,
+                "whatsapp",
+                &[],
+                &settings,
+                &templates,
+                Profile::MiOferta,
+            )
+            .unwrap();
+            assert_eq!(m.variante, format!("OF-WA-{}", niche.to_uppercase()));
+            assert!(m.cuerpo.contains("$799"), "{}", m.cuerpo);
+            assert!(
+                m.problemas.is_empty(),
+                "{niche}: {:?} → {}",
+                m.problemas,
+                m.cuerpo
+            );
+            let linked = with_ref_link(&m.cuerpo, &settings, &p);
+            assert!(linked.contains(&format!("/sectores/{niche}/?ref=")));
+            assert!(validate(&linked, "whatsapp", "", false, &settings).is_empty());
+            assert!(
+                !validate(
+                    &format!("{} https://otro.com", m.cuerpo),
+                    "whatsapp",
+                    "",
+                    false,
+                    &settings
+                )
+                .is_empty()
+            );
+            for step in [1, 2] {
+                let f = followup(&p, step, &settings, &templates, Profile::MiOferta);
+                assert!(
+                    f.problemas.is_empty(),
+                    "{niche} seguimiento {step}: {:?}",
+                    f.problemas
+                );
+            }
+        }
+    }
 
     #[test]
     fn editing_templates_validates_before_replacing_the_saved_file() {

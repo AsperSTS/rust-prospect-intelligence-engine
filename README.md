@@ -16,6 +16,7 @@ Herramienta local para encontrar clientes en México. Sirve para cualquiera que 
 2. **Te da una lista priorizada:** cada negocio recibe una calificación de 0 a 100 y aparece primero el que más conviene contactar hoy.
 3. **Te deja el mensaje listo:** borrador para WhatsApp o correo con tu oferta. Lo revisas y lo envías tú.
 4. **Te recuerda el seguimiento:** pendientes, quién respondió, notas y fechas.
+5. **Asistente con IA (opcional, Gemini):** busca el Facebook, la ficha de Maps, el WhatsApp o el sitio de negocios sin contacto (siempre con la URL de origen y «sin verificar» hasta que confirmas), resume qué hace cada negocio con dos preguntas para abrir y mejora el borrador con el guion de su nicho. Requiere tu clave de Google AI Studio; con límite diario y caché local.
 
 Todo corre en tu computadora. No hay servidor ni suscripción, y la app no envía mensajes por ti.
 
@@ -62,7 +63,7 @@ La app abre en modo simple: **Hoy, Seguimientos, Negocios y Ajustes**. En Ajuste
 
 - Datos, notas y contactos se guardan solo en tu equipo.
 - Los tokens van en `credentials.env` con permisos `0600`; la base SQLite también se crea con `0600`. Ver [`credentials.env.example`](credentials.env.example).
-- La app solo consulta INEGI y los sitios web de los negocios. Nunca envía mensajes: abre WhatsApp o tu correo y tú envías.
+- La app solo consulta INEGI, los sitios web de los negocios y, si configuras tu clave, Gemini (sólo datos públicos del negocio salvo que actives el envío de notas; ver [PRIVACY.md](PRIVACY.md)). Nunca envía mensajes: abre WhatsApp o tu correo y tú envías.
 
 ## Plataformas
 
@@ -76,6 +77,7 @@ La app abre en modo simple: **Hoy, Seguimientos, Negocios y Ajustes**. En Ajuste
 | `DENUE_TOKEN` | Sí | Padrón de negocios INEGI | [API DENUE](https://www.inegi.org.mx/servicios/api_denue.html) |
 | `INEGI_TOKEN` | Opcional (modo avanzado) | Indicadores económicos | [API Indicadores](https://www.inegi.org.mx/servicios/api_indicadores.html) |
 | `BANXICO_TOKEN` | Opcional (modo avanzado) | Tipo de cambio USD/MXN | [API Banxico SIE](https://www.banxico.org.mx/SieAPIRest/service/v1/token) |
+| `GEMINI_API_KEY` | Opcional | Búsqueda de contacto, resumen y redacción con IA | [Google AI Studio](https://aistudio.google.com/apikey) |
 
 Datos y respaldos: `~/Library/Application Support/Prospect Intelligence/`.
 

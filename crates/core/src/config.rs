@@ -87,8 +87,17 @@ impl Secrets {
                 .cloned()
                 .or_else(|| embedded_default("BANXICO_TOKEN"))
                 .unwrap_or_default(),
+            // Never embedded in builds: the Gemini key only comes from the user's file.
+            gemini: values.get("GEMINI_API_KEY").cloned().unwrap_or_default(),
         }
     }
+}
+/// Gemini keys travel in a request header: letters, digits, `-`, `_` and `.` (new auth keys).
+pub fn gemini_key_shape_ok(key: &str) -> bool {
+    (20..=256).contains(&key.len())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 /// Tokens travel in request paths and headers: accept only a conservative character set.
 pub fn token_shape_ok(token: &str) -> bool {
@@ -98,20 +107,26 @@ pub fn token_shape_ok(token: &str) -> bool {
 impl AppPaths {
     pub fn write_secrets(&self, values: &Secrets) -> Result<()> {
         // TODO: Migrar escritura a Apple Keychain en macOS e iOS manteniendo respaldo para PROSPECTOS_HOME aislado.
-        if [&values.denue, &values.inegi, &values.banxico]
-            .iter()
-            .any(|s| s.contains(['\n', '\r']))
+        if [
+            &values.denue,
+            &values.inegi,
+            &values.banxico,
+            &values.gemini,
+        ]
+        .iter()
+        .any(|s| s.contains(['\n', '\r']))
+            || (!values.gemini.is_empty() && !gemini_key_shape_ok(&values.gemini))
         {
             return Err(invalid("Token inválido"));
         }
-        write_private(
-            &self.home.join("credentials.env"),
-            format!(
-                "DENUE_TOKEN={}\nINEGI_TOKEN={}\nBANXICO_TOKEN={}\n",
-                values.denue, values.inegi, values.banxico
-            )
-            .as_bytes(),
-        )
+        let mut contents = format!(
+            "DENUE_TOKEN={}\nINEGI_TOKEN={}\nBANXICO_TOKEN={}\n",
+            values.denue, values.inegi, values.banxico
+        );
+        if !values.gemini.is_empty() {
+            contents.push_str(&format!("GEMINI_API_KEY={}\n", values.gemini));
+        }
+        write_private(&self.home.join("credentials.env"), contents.as_bytes())
     }
 }
 #[cfg(feature = "embedded-tokens")]
@@ -142,6 +157,8 @@ pub struct Secrets {
     pub denue: String,
     pub inegi: String,
     pub banxico: String,
+    /// Google AI Studio key (`GEMINI_API_KEY`). Empty: the app works without AI.
+    pub gemini: String,
 }
 // Deliberately no Debug/Serialize: never emit credentials into logs or snapshots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,7 +253,39 @@ pub struct Settings {
     pub offer_structure: String,
     /// Spatial gravity half-life radius (km) when user_lat/user_lon are configured.
     pub offer_radius_km: f64,
+    /// Words or phrases a message must never contain (checked as whole words).
+    pub offer_vetoed: Vec<String>,
+    /// "Desde $X" per niche id (`construccion`, `transporte`…); empty drops the price sentence.
+    pub offer_prices: BTreeMap<String, String>,
+    /// Tracking link with `{ref}` and optionally `{nicho}`; empty disables links in messages.
+    pub offer_ref_url: String,
+    /// Gemini model id; kept in settings so a retired model never needs a new build.
+    pub ai_model: String,
+    /// Maximum Gemini calls per day (cache hits do not count). 0 turns AI off.
+    pub ai_daily_limit: u32,
+    /// Allow sending CRM notes and replies written by people to Gemini.
+    pub ai_share_private: bool,
 }
+pub const DEFAULT_AI_MODEL: &str = "gemini-3.8-flash";
+/// Suggested veto list for YS Studio's own outreach; loaded only on request.
+pub const YS_STUDIO_VETOED: &[&str] = &[
+    "Y&S",
+    "control",
+    "controla",
+    "sorpresas",
+    "sin sorpresas",
+    "diagnóstico",
+    "precio fijo",
+    "el código es tuyo",
+    "a tu nombre",
+    "entrega documentada",
+    "ordenamos",
+    "arreglamos",
+    "todo en orden",
+    "sin errores",
+    "caos",
+    "desorden",
+];
 pub const OFFER_MATURITY_OPTIONS: &[(&str, &str)] = &[
     ("any", "No importa"),
     ("new", "Negocios nuevos (menos de 2 años)"),
@@ -315,6 +364,12 @@ impl Default for Settings {
             offer_channel: "any".into(),
             offer_structure: "any".into(),
             offer_radius_km: 10.0,
+            offer_vetoed: Vec::new(),
+            offer_prices: BTreeMap::new(),
+            offer_ref_url: String::new(),
+            ai_model: DEFAULT_AI_MODEL.into(),
+            ai_daily_limit: 60,
+            ai_share_private: false,
         }
     }
 }
@@ -518,6 +573,24 @@ impl Settings {
             || !(0..=100).contains(&self.fit_threshold)
         {
             return Err(invalid("Datos de Mi oferta inválidos"));
+        }
+        if self.offer_vetoed.len() > 100
+            || self
+                .offer_vetoed
+                .iter()
+                .any(|w| w.trim().is_empty() || w.chars().count() > 60 || w.contains(['\r', '\n']))
+            || self.offer_prices.len() > 20
+            || self.offer_prices.iter().any(|(k, v)| {
+                (k != crate::niche::GENERIC && !crate::niche::NICHES.iter().any(|n| n.id == k))
+                    || v.chars().count() > 30
+                    || v.contains(['\r', '\n', '{', '}'])
+            })
+            || !crate::niche::ref_url_ok(&self.offer_ref_url)
+        {
+            return Err(invalid("Datos de Mi oferta inválidos"));
+        }
+        if !crate::ai::model_id_ok(&self.ai_model) || self.ai_daily_limit > 2000 {
+            return Err(invalid("Ajustes de IA inválidos"));
         }
         if self.owner_links.len() > 10
             || self
@@ -792,6 +865,7 @@ mod persistence_tests {
                 denue: "nuevo-denue".into(),
                 inegi: "nuevo-inegi".into(),
                 banxico: String::new(),
+                ..Default::default()
             })
             .unwrap();
         let reloaded = paths.secrets().unwrap();
@@ -827,6 +901,7 @@ mod persistence_tests {
                 denue: "override-denue".into(),
                 inegi: "override-inegi".into(),
                 banxico: String::new(),
+                ..Default::default()
             })
             .unwrap();
         let overridden = paths.secrets().unwrap();

@@ -3,6 +3,7 @@ use crate::onboarding::OnboardingControl;
 use prospect_core::{config::AutoUpdatePeriod, messages::Templates};
 use std::collections::BTreeMap;
 
+mod sales;
 mod scope;
 mod templates;
 mod tokens;
@@ -447,6 +448,7 @@ fn ProfilePanel(
                 class: "form-body st-profile-body",
                 hidden: !is_open,
                 OfferBlock { draft }
+                sales::SalesBlock { draft }
                 div { class: "st-block-head st-section-head",
                     strong { "Tus datos" }
                     span { class: "muted small", "Se usan en tus mensajes" }

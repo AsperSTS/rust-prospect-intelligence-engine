@@ -307,6 +307,7 @@ mod tests {
                 denue: "00000000-0000-0000-0000-000000000001".into(),
                 inegi: "00000000-0000-0000-0000-000000000001".into(),
                 banxico: String::new(),
+                ..Default::default()
             })
             .unwrap();
         let settings = Settings {

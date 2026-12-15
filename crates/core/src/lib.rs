@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod ai;
 pub mod analytics;
 pub mod archive;
 pub mod catalog;
@@ -12,6 +13,7 @@ pub mod intelligence;
 pub mod jobs;
 pub mod maps;
 pub mod messages;
+pub mod niche;
 pub mod rules;
 pub mod sources;
 pub mod updates;
